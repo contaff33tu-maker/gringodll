@@ -4198,7 +4198,8 @@ GS.conectar(RegenUI.antiVoid.MouseButton1Click,function()
 end)
 GS.conectar(UserInputService.InputBegan,function(input, gp)
     if gp or escutandoTecla or UserInputService:GetFocusedTextBox()
-        or (GS.retornoSeguro and GS.retornoSeguro.escolhendo) then return end
+        or (GS.retornoSeguro and GS.retornoSeguro.escolhendo)
+        or (GS.teclaSimulada and GS.teclaSimulada()) then return end
     if input.KeyCode == Enum.KeyCode.K then
         if not GS.noclipArquivo then regenerar() end
     elseif input.KeyCode == Enum.KeyCode.L then voltarProChao() end
@@ -5807,7 +5808,7 @@ end
 table.insert(Conexoes, GS.conectar(ToggleButton.MouseButton1Click,ToggleNoclip))
 
 local conexaoTecla = GS.conectar(UserInputService.InputBegan,function(input, gameProcessed)
-    if gameProcessed then return end
+    if gameProcessed or (GS.teclaSimulada and GS.teclaSimulada()) then return end
     if input.KeyCode == Settings.ToggleKey then
         ToggleNoclip()
     end
@@ -15111,6 +15112,7 @@ GS.iniciarRetorno = function()
 
     function C.entrada(input, processado)
         if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+        if GS.teclaSimulada and GS.teclaSimulada() then return end   -- tecla do auto liberte-se
         if UserInputService:GetFocusedTextBox() or escutandoTecla then return end
         if s.escolhendo then
             if input.KeyCode == Enum.KeyCode.Escape then
@@ -15247,6 +15249,342 @@ GS.iniciarRetorno = function()
     return C
 end
 GS.rodar("Retorno instantâneo", GS.iniciarRetorno, GS.painelRetorno)
+
+-- ═══════════════════════════════════════════════════════════════
+--   AUTO LIBERTE-SE — JOGADOR > PROTEÇÃO
+-- ═══════════════════════════════════════════════════════════════
+--   Quando o jogo abre a tela de se soltar (algema, agarrao, laco:
+--   "Liberte-se!", "Break free"...), o script le as teclas que ela
+--   mostra (ex.: 1·A  2·D) e aperta sozinho, na ordem, varias vezes
+--   por frame, ate a tela sumir. Nao mexe no jogo: so aperta as
+--   teclas como voce apertaria, so que rapido demais pra perceber.
+--   Enquanto aperta, os atalhos do painel ignoram essas teclas.
+-- ═══════════════════════════════════════════════════════════════
+GS.iniciarAutoLiberar = function()
+    local U = GS.ui
+    if not U or not GS.painelProtecao then error("Aba Proteção indisponivel") end
+
+    local CFG = {
+        rodadasPorFrame  = 2,     -- vezes que a sequencia inteira e apertada por frame
+        varreduraTotal   = 1.5,   -- s entre varreduras completas da tela do jogo
+        relerTeclas      = 0.3,   -- s entre releituras das teclas pedidas
+        subirNiveis      = 4,     -- pais acima do titulo onde procurar as teclas
+        duracaoAviso     = 2.5,
+    }
+    -- Textos que abrem a tela de se soltar (minusculo, sem acento ja tratado).
+    local GATILHOS = { "liberte", "solte-se", "solte se", "se soltar", "break free", "struggle" }
+    local NOMES_TECLA = {
+        ["0"] = "Zero", ["1"] = "One", ["2"] = "Two", ["3"] = "Three", ["4"] = "Four",
+        ["5"] = "Five", ["6"] = "Six", ["7"] = "Seven", ["8"] = "Eight", ["9"] = "Nine",
+        SPACE = "Space", ["ESPAÇO"] = "Space", ESPACO = "Space", SHIFT = "LeftShift",
+    }
+    local VK = { Space = 0x20, LeftShift = 0x10, Zero = 0x30, One = 0x31, Two = 0x32, Three = 0x33,
+                 Four = 0x34, Five = 0x35, Six = 0x36, Seven = 0x37, Eight = 0x38, Nine = 0x39 }
+
+    local VIM
+    pcall(function() VIM = game:GetService("VirtualInputManager") end)
+
+    local s = {
+        ativo = false, morto = false,
+        candidatos = {},       -- [TextLabel] = true: textos que batem com o gatilho
+        tela = nil,            -- { titulo, container, teclas = {KeyCode}, proximaLeitura }
+        proximaVarredura = 0, proximaUI = 0,
+        apertos = 0, soltas = 0, aviso = nil,
+        liberadoAte = 0,       -- atalhos seguem travados um instante depois de soltar
+        conns = {}, connsGui = {},
+    }
+    local L = { s = s, cfg = CFG }
+    -- Os atalhos do painel (K, L, tecla do Retorno...) consultam isto pra nao
+    -- reagir as teclas que o auto liberte-se esta apertando.
+    GS.teclaSimulada = function()
+        return s.tela ~= nil or os.clock() < s.liberadoAte
+    end
+
+    function L.conectar(sinal, fn, lista)
+        local conn = GS.conectar(sinal, fn)
+        table.insert(lista or s.conns, conn)
+        return conn
+    end
+
+    function L.simulaTecla()
+        return VIM ~= nil or type(keypress) == "function"
+    end
+
+    -- ── leitura da tela do jogo ───────────────────────────────────
+    local function ehTexto(obj)
+        return obj:IsA("TextLabel") or obj:IsA("TextButton")
+    end
+
+    local function textoLimpo(obj)
+        local ok, t = pcall(function() return obj.ContentText end)
+        if not ok or type(t) ~= "string" or t == "" then t = obj.Text end
+        return t
+    end
+
+    function L.ehGatilho(obj)
+        local t = string.lower(textoLimpo(obj))
+        for _, g in ipairs(GATILHOS) do
+            if string.find(t, g, 1, true) then return true end
+        end
+        return false
+    end
+
+    -- Visivel de verdade: todos os pais visiveis e a ScreenGui ligada.
+    function L.visivel(obj)
+        if obj.AbsoluteSize.X <= 0 or obj.AbsoluteSize.Y <= 0 then return false end
+        local o = obj
+        while o and not o:IsA("LayerCollector") do
+            if o:IsA("GuiObject") and not o.Visible then return false end
+            o = o.Parent
+        end
+        return o ~= nil and o.Enabled
+    end
+
+    function L.codigo(texto)
+        local t = string.upper((string.gsub(texto, "%s", "")))
+        local nome = NOMES_TECLA[t] or (string.match(t, "^%u$") and t)
+        if not nome then return nil end
+        local ok, kc = pcall(function() return Enum.KeyCode[nome] end)
+        return ok and kc or nil
+    end
+
+    -- Teclas pedidas dentro de um container, na ordem: pelo selo numerado
+    -- do lado (1, 2...) ou da esquerda pra direita.
+    function L.teclasDe(container)
+        local letras, numeros = {}, {}
+        for _, d in ipairs(container:GetDescendants()) do
+            if ehTexto(d) and L.visivel(d) then
+                local t = string.upper((string.gsub(textoLimpo(d), "%s", "")))
+                local kc = L.codigo(t)
+                if kc then
+                    local item = { obj = d, codigo = kc, texto = t }
+                    table.insert(string.match(t, "^%d$") and numeros or letras, item)
+                end
+            end
+        end
+        local teclas = #letras > 0 and letras or numeros
+        for _, item in ipairs(teclas) do
+            item.ordem = 1000 + item.obj.AbsolutePosition.X
+            if teclas == letras then
+                for _, n in ipairs(numeros) do
+                    if n.obj.Parent == item.obj.Parent then item.ordem = tonumber(n.texto) break end
+                end
+            end
+        end
+        table.sort(teclas, function(a, b) return a.ordem < b.ordem end)
+        local lista, vistas = {}, {}
+        for _, item in ipairs(teclas) do
+            if not vistas[item.codigo] then
+                vistas[item.codigo] = true
+                table.insert(lista, item.codigo)
+            end
+        end
+        return lista
+    end
+
+    -- Sobe a partir do titulo ate achar o quadro que tem as teclas.
+    function L.montarTela(titulo)
+        local o = titulo.Parent
+        for _ = 1, CFG.subirNiveis do
+            if not o or o:IsA("LayerCollector") then break end
+            local teclas = L.teclasDe(o)
+            if #teclas > 0 then
+                return { titulo = titulo, container = o, teclas = teclas,
+                         proximaLeitura = os.clock() + CFG.relerTeclas }
+            end
+            o = o.Parent
+        end
+        return nil
+    end
+
+    function L.progresso(tela)
+        for _, d in ipairs(tela.container:GetDescendants()) do
+            if ehTexto(d) then
+                local n = string.match(textoLimpo(d), "^%s*(%d+)%s*%%%s*$")
+                if n then return tonumber(n) end
+            end
+        end
+        return nil
+    end
+
+    function L.considerar(obj)
+        if ehTexto(obj) and L.ehGatilho(obj) then s.candidatos[obj] = true end
+    end
+
+    function L.varrer(gui)
+        for _, d in ipairs(gui:GetDescendants()) do L.considerar(d) end
+    end
+
+    function L.ligarGui(gui)
+        for _, conn in ipairs(s.connsGui) do conn:Disconnect() end
+        table.clear(s.connsGui)
+        table.clear(s.candidatos)
+        if not gui then return end
+        L.varrer(gui)
+        -- Texto costuma ser preenchido logo depois de entrar: confere no
+        -- proximo ciclo tambem.
+        L.conectar(gui.DescendantAdded, function(d)
+            if not ehTexto(d) then return end
+            L.considerar(d)
+            GS.defer(function() if d.Parent then L.considerar(d) end end)
+        end, s.connsGui)
+    end
+
+    function L.procurar()
+        for obj in pairs(s.candidatos) do
+            if not obj.Parent then
+                s.candidatos[obj] = nil
+            elseif L.visivel(obj) and L.ehGatilho(obj) then
+                local tela = L.montarTela(obj)
+                if tela then return tela end
+            end
+        end
+        return nil
+    end
+
+    -- ── apertar ───────────────────────────────────────────────────
+    function L.apertar(kc)
+        if VIM then
+            VIM:SendKeyEvent(true, kc, false, game)
+            VIM:SendKeyEvent(false, kc, false, game)
+        else
+            local vk = VK[kc.Name] or string.byte(kc.Name)
+            keypress(vk)
+            keyrelease(vk)
+        end
+        s.apertos = s.apertos + 1
+    end
+
+    function L.terminar(livre)
+        if s.tela and livre then
+            s.soltas = s.soltas + 1
+            L.avisar("Livre! (" .. s.apertos .. " apertos)")
+        end
+        if s.tela then s.liberadoAte = os.clock() + 0.25 end
+        s.tela = nil
+    end
+
+    function L.passo()
+        if s.morto then return end
+        local agora = os.clock()
+        if not s.ativo or not L.simulaTecla() then
+            if s.tela then L.terminar(false) end
+        elseif s.tela then
+            local tela = s.tela
+            if not tela.titulo.Parent or not L.visivel(tela.titulo) or not L.ehGatilho(tela.titulo) then
+                L.terminar(true)
+            elseif not UserInputService:GetFocusedTextBox() then
+                if agora >= tela.proximaLeitura then
+                    tela.proximaLeitura = agora + CFG.relerTeclas
+                    local novas = L.teclasDe(tela.container)
+                    if #novas > 0 then tela.teclas = novas end
+                end
+                for _ = 1, CFG.rodadasPorFrame do
+                    for _, kc in ipairs(tela.teclas) do
+                        local ok, erro = pcall(L.apertar, kc)
+                        if not ok then
+                            L.avisar("Não deu pra apertar: " .. tostring(erro))
+                            L.terminar(false)
+                            return
+                        end
+                    end
+                end
+            end
+        else
+            if agora >= s.proximaVarredura then
+                s.proximaVarredura = agora + CFG.varreduraTotal
+                local gui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+                if gui then L.varrer(gui) end
+            end
+            local tela = L.procurar()
+            if tela then
+                s.tela = tela
+                s.apertos = 0
+            end
+        end
+        if agora >= s.proximaUI then
+            s.proximaUI = agora + 0.2
+            L.atualizarUI()
+        end
+    end
+
+    -- ── interface ─────────────────────────────────────────────────
+    function L.avisar(texto)
+        s.aviso = { texto = texto, ate = os.clock() + CFG.duracaoAviso }
+        L.atualizarUI()
+    end
+
+    function L.textoStatus()
+        if not L.simulaTecla() then return "Seu executor não simula tecla · não dá pra apertar sozinho" end
+        if s.tela then
+            local nomes = {}
+            for _, kc in ipairs(s.tela.teclas) do table.insert(nomes, kc.Name) end
+            local pct = L.progresso(s.tela)
+            return "Soltando · " .. table.concat(nomes, " ") .. (pct and (" · " .. pct .. "%") or "")
+        end
+        if s.aviso and os.clock() < s.aviso.ate then return s.aviso.texto end
+        s.aviso = nil
+        if not s.ativo then return "Desligado" end
+        return "Vigiando · quando aparecer \"Liberte-se!\" ele aperta sozinho"
+            .. (s.soltas > 0 and (" · " .. s.soltas .. " soltas") or "")
+    end
+
+    function L.atualizarUI()
+        if s.morto then return end
+        if L.chave then L.chave.Text = s.ativo and "AUTO LIBERTE-SE: ON" or "AUTO LIBERTE-SE: OFF" end
+        if L.texto then
+            local t = L.textoStatus()
+            if L.texto.Text ~= t then L.texto.Text = t end
+        end
+    end
+
+    function L.desligar()
+        if s.morto then return end
+        s.morto = true
+        s.ativo = false
+        L.terminar(false)
+        for _, conn in ipairs(s.connsGui) do conn:Disconnect() end
+        for _, conn in ipairs(s.conns) do conn:Disconnect() end
+        table.clear(s.connsGui)
+        table.clear(s.conns)
+        table.clear(s.candidatos)
+    end
+
+    local grupo = U.grupo(GS.painelProtecao, "Auto liberte-se",
+        "Algema ou agarrão: aperta as teclas da tela de soltar sozinho, ultra rápido", "zap", 90)
+    L.chave = U.tog(grupo, "Auto liberte-se", 1, "zap")
+    L.texto = U.pequeno(grupo, "", nil, 2, "info")
+    L.texto.Active = false
+    L.texto.AutoButtonColor = false
+    L.texto.TextWrapped = true
+
+    L.conectar(L.chave.MouseButton1Click, function()
+        s.ativo = not s.ativo
+        if s.ativo and not L.simulaTecla() then
+            GS.toast("⚠  Seu executor não simula tecla — o auto liberte-se não consegue apertar", false)
+        end
+        L.atualizarUI()
+    end)
+    L.conectar(LocalPlayer.ChildAdded, function(filho)
+        if filho:IsA("PlayerGui") then L.ligarGui(filho) end
+    end)
+    L.conectar(RunService.Heartbeat, function()
+        local ok, erro = pcall(L.passo)
+        if not ok then
+            if os.clock() >= (s.proximoErro or 0) then
+                s.proximoErro = os.clock() + 5
+                warn("[DEBUG-BOT]: Auto liberte-se:", erro)
+            end
+        end
+    end)
+    L.conectar(ScreenGui.Destroying, L.desligar)
+
+    L.ligarGui(LocalPlayer:FindFirstChildOfClass("PlayerGui"))
+    L.atualizarUI()
+    GS.controladorLiberar = L
+    return L
+end
+GS.rodar("Auto liberte-se", GS.iniciarAutoLiberar, GS.painelProtecao)
 
 -- Modo leve removido das configuracoes.
 
