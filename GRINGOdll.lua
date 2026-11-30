@@ -5115,7 +5115,7 @@ GS.iniciarValeRush = function()
                     attachmentVelocidade=Instance.new("Attachment")
                     attachmentVelocidade.Parent=root
                     if not forcaVelocidade then
-                        forcaVelocidade=Instance.new("LinearVelocity")
+                        forcaVelocidade=GS.novaInstancia("LinearVelocity")
                         forcaVelocidade.VelocityConstraintMode=Enum.VelocityConstraintMode.Vector
                     end
                     forcaVelocidade.Attachment0=attachmentVelocidade
@@ -14327,35 +14327,54 @@ GS.rodar("Câmera longe",GS.iniciarCameraLonge,GS.painelPersonagem)
 --      pras proximas execucoes.
 --   2. Enquanto voce anda em chao firme, cada passo vira um ponto
 --      do rastro (automatico, sem precisar marcar nada).
---   3. Se algo te arremessar (velocidade que andando nao da, ragdoll
---      ou impulso pra cima sem ter pulado), o ultimo ponto de ANTES
---      do empurrao fica travado como destino.
---   4. Apertou a tecla: volta na hora pra esse ponto, sem renascer.
---   O ponto travado sobrevive a morte e se libera sozinho depois de
---   alguns segundos andando normal sem levar outro empurrao.
---   Voo, modo livre, farm e assento nao contam como empurrao.
+--   3. Empurrao detectado (velocidade ou giro fora do normal, ragdoll,
+--      impulso pra cima sem pular, ou forca de golpe colocada no seu
+--      boneco): trava o ponto de ANTES e marca quem te bateu — o player
+--      mais perto, priorizando o lado de onde o golpe veio.
+--   4. Tecla: vai pra tras de quem te bateu ("Ir até quem me bateu")
+--      ou volta pro ponto de antes. Move o boneco inteiro, mesmo
+--      girando ou em ragdoll, sem renascer.
+--   5. Anti-arremesso brutal: anula a forca do golpe no seu boneco,
+--      trava o giro, bloqueia ragdoll e segura a velocidade.
+--   Voo, modo livre, farm, assento e super pulo nao contam.
 -- ═══════════════════════════════════════════════════════════════
 GS.iniciarRetorno = function()
     local U = GS.ui
     if not U or not GS.painelRetorno then error("Tela de retorno indisponivel") end
 
     local CFG = {
-        intervaloAmostra  = 0.1,   -- s entre leituras do rastro
+        -- rastro
+        intervaloAmostra  = 0.05,  -- s entre leituras do rastro
         movimentoMinimo   = 0.5,   -- studs pra virar um ponto novo
-        maxHistorico      = 40,    -- pontos guardados no rastro
+        maxHistorico      = 60,    -- pontos guardados no rastro (~3 s andando)
         normalMinima      = 0.55,  -- inclinacao maxima do chao aceito
         alturaMinimaVoid  = 25,    -- studs acima do FallenPartsDestroyHeight
         verticalEstavel   = 12,    -- studs/s verticais pra considerar parado no chao
+        -- deteccao de empurrao
         fatorEmpurrao     = 1.8,   -- horizontal acima de WalkSpeed x fator = empurrao
         empurraoMinimo    = 38,    -- studs/s, piso do limite horizontal
+        fatorForte        = 1.25,  -- acima de limite x fator conta na hora (com anti ligado)
         impulsoVertical   = 45,    -- studs/s pra cima sem ter pulado = empurrao
+        giroTombo         = 8,     -- rad/s nos eixos X/Z (tombando)
+        giroRodando       = 20,    -- rad/s no eixo Y (rodando no lugar)
         movimentoRagdoll  = 12,    -- studs/s minimos pra ragdoll contar como arremesso
         confirmarEmpurrao = 0.08,  -- s com a condicao ativa antes de travar
+        memoriaWalkSpeed  = 0.6,   -- s que o WalkSpeed mais alto recente vale no limite
         destravarApos     = 10,    -- s andando normal pra liberar o ponto travado
-        estabilizar       = 0.35,  -- s segurando a posicao depois de voltar
+        -- quem bateu
+        raioAtacante      = 35,    -- studs ao redor de onde voce estava
+        pesoDirecao       = 12,    -- bonus pra quem esta do lado de onde veio o golpe
+        duracaoMarca      = 12,    -- s que a marca dura sem novo golpe
+        distanciaAtras    = 3.5,   -- studs atras de quem bateu ao teleportar
+        -- volta
+        estabilizar       = 0.5,   -- s segurando a posicao depois de voltar
         toleranciaVolta   = 4,     -- studs de desvio que forcam reaplicar a volta
-        maxReaplicar      = 3,     -- reaplicacoes dentro da janela de estabilizar
+        maxReaplicar      = 4,     -- reaplicacoes dentro da janela de estabilizar
         intervaloTecla    = 0.2,   -- s minimos entre duas voltas
+        -- anti-arremesso
+        vigiarForca       = 0.4,   -- s olhando uma forca nova antes de decidir
+        carenciaSpawn     = 3,     -- s depois de nascer sem mexer em forcas do jogo
+        -- interface
         duracaoAviso      = 2.5,   -- s que um aviso fica no status
     }
     local PASTA_CONFIG  = "GringoScripts"
@@ -14372,18 +14391,30 @@ GS.iniciarRetorno = function()
         [Enum.HumanoidStateType.FallingDown] = true,
         [Enum.HumanoidStateType.Physics]     = true,
     }
+    local ESTADOS_BLOQUEADOS = { Enum.HumanoidStateType.Ragdoll, Enum.HumanoidStateType.FallingDown }
+    local CLASSES_FORCA = { "BodyMover", "LinearVelocity", "AngularVelocity", "VectorForce",
+                            "LineForce", "Torque", "AlignPosition", "AlignOrientation" }
 
     local s = {
         ativo = false, escolhendo = false, tecla = nil, morto = false,
-        historico = {},       -- rastro de pontos seguros (mais novo no fim)
-        ancora = nil,         -- pontos de antes do empurrao (mais novo primeiro)
-        tempoEstavel = 0,     -- s andando normal desde o ultimo empurrao
-        suspeitaDesde = nil,  -- inicio da condicao de empurrao em andamento
-        pulando = false,      -- pulo proprio em andamento (super pulo incluso)
-        segurar = nil,        -- { ponto, ate, reaplicados } logo apos voltar
-        aviso = nil,          -- { texto, ate } mensagem temporaria do status
+        irAteAtacante = true,  -- tecla leva pra quem bateu (senao, pro ponto de antes)
+        antiArremesso = true,  -- anula golpe, giro e ragdoll enquanto ativo
+        historico = {},        -- rastro de pontos seguros (mais novo no fim)
+        ancora = nil,          -- pontos de antes do empurrao (mais novo primeiro)
+        atacante = nil,        -- Player marcado como quem bateu
+        atacanteAte = 0,       -- validade da marca
+        tempoEstavel = 0,      -- s andando normal desde o ultimo empurrao
+        suspeitaDesde = nil,   -- inicio da condicao de empurrao em andamento
+        episodio = false,      -- empurrao atual ja registrado
+        pulando = false,       -- pulo proprio em andamento (super pulo incluso)
+        wsPico = 16, wsPicoAte = 0,
+        segurar = nil,         -- { cf, pos, ate, reaplicados } logo apos voltar
+        aviso = nil,           -- { texto, ate } mensagem temporaria do status
+        forcasVigiadas = {},   -- [instancia] = prazo
+        estadosBloqueados = nil, -- Humanoid em que os estados de queda foram desligados
+        nasceuEm = -math.huge,
         ultimaAmostra = -math.huge, ultimoPulo = -math.huge, ultimoUso = -math.huge,
-        proximaUI = 0, conns = {},
+        proximaUI = 0, conns = {}, connsPersonagem = {},
     }
     GS.retornoSeguro = s   -- o atalho K/L consulta s.escolhendo
 
@@ -14394,9 +14425,9 @@ GS.iniciarRetorno = function()
     raio.IgnoreWater = true
 
     -- ── utilitarios ───────────────────────────────────────────────
-    function C.conectar(sinal, fn)
+    function C.conectar(sinal, fn, lista)
         local conn = GS.conectar(sinal, fn)
-        table.insert(s.conns, conn)
+        table.insert(lista or s.conns, conn)
         return conn
     end
 
@@ -14404,6 +14435,8 @@ GS.iniciarRetorno = function()
         return v ~= nil and v.X == v.X and v.Y == v.Y and v.Z == v.Z
             and math.abs(v.X) < math.huge and math.abs(v.Y) < math.huge and math.abs(v.Z) < math.huge
     end
+
+    local function horizontal(v) return Vector3.new(v.X, 0, v.Z) end
 
     function C.personagem()
         local char = LocalPlayer.Character
@@ -14413,27 +14446,46 @@ GS.iniciarRetorno = function()
         return char, hum, root
     end
 
-    function C.nomeTecla()
-        return s.tecla and s.tecla.Name or "a tecla"
-    end
-
     -- Funcoes do proprio painel (ou do jogo) que movem o boneco de proposito.
     function C.movimentoProprio(hum, root)
         return flyAtivado or ghostAtivado or GS.farmaDirecao ~= nil
             or hum.Sit or root.Anchored
     end
 
-    function C.limiteHorizontal(hum)
-        return math.max(CFG.empurraoMinimo, hum.WalkSpeed * CFG.fatorEmpurrao)
+    function C.protegendo(hum, root)
+        return s.ativo and s.antiArremesso and not s.morto and not C.movimentoProprio(hum, root)
+    end
+
+    -- Usa o WalkSpeed mais alto dos ultimos instantes: desligar o speed nao
+    -- vira "empurrao" enquanto a velocidade ainda esta caindo.
+    function C.limiteHorizontal(hum, agora)
+        agora = agora or os.clock()
+        if hum.WalkSpeed >= s.wsPico then
+            s.wsPico, s.wsPicoAte = hum.WalkSpeed, agora + CFG.memoriaWalkSpeed
+        elseif agora > s.wsPicoAte then
+            s.wsPico = hum.WalkSpeed
+        end
+        return math.max(CFG.empurraoMinimo, s.wsPico * CFG.fatorEmpurrao)
     end
 
     -- ── deteccao ──────────────────────────────────────────────────
+    -- Retorna: empurrado?, direcao do arremesso (ou nil), forte?
     function C.empurrado(hum, root, agora)
-        local v = root.AssemblyLinearVelocity
-        if not finito(v) then return false end
-        if Vector3.new(v.X, 0, v.Z).Magnitude > C.limiteHorizontal(hum) then return true end
-        if v.Y > CFG.impulsoVertical and not s.pulando then return true end
-        return ESTADOS_ARREMESSO[hum:GetState()] == true and v.Magnitude > CFG.movimentoRagdoll
+        local v, w = root.AssemblyLinearVelocity, root.AssemblyAngularVelocity
+        if not finito(v) or not finito(w) then return false end
+        local limite = C.limiteHorizontal(hum, agora)
+        local h = horizontal(v).Magnitude
+        if h > limite then return true, v, h > limite * CFG.fatorForte end
+        if v.Y > CFG.impulsoVertical and not s.pulando then
+            return true, v, v.Y > CFG.impulsoVertical * CFG.fatorForte
+        end
+        if horizontal(w).Magnitude > CFG.giroTombo or math.abs(w.Y) > CFG.giroRodando then
+            return true, nil, true
+        end
+        if ESTADOS_ARREMESSO[hum:GetState()] and v.Magnitude > CFG.movimentoRagdoll then
+            return true, v, true
+        end
+        return false
     end
 
     -- Chao firme embaixo do boneco: ancorado, pouco inclinado, fora do void
@@ -14460,13 +14512,68 @@ GS.iniciarRetorno = function()
             and p.pos.Y > workspace.FallenPartsDestroyHeight + CFG.alturaMinimaVoid
     end
 
+    -- ── quem bateu ────────────────────────────────────────────────
+    function C.raizDe(player)
+        local c = player and player.Parent and player.Character
+        local h = c and c:FindFirstChildOfClass("Humanoid")
+        local r = c and c:FindFirstChild("HumanoidRootPart")
+        if not (h and r) or h.Health <= 0 or not finito(r.Position) then return nil end
+        if r.Position.Y <= workspace.FallenPartsDestroyHeight + CFG.alturaMinimaVoid then return nil end
+        return r
+    end
+
+    -- Player mais perto de onde voce estava; quem esta do lado de onde o
+    -- golpe veio (oposto a direcao do arremesso) ganha prioridade.
+    function C.acharAtacante(referencia, direcao)
+        local dir = direcao and horizontal(direcao)
+        if dir and dir.Magnitude > 0.1 then dir = dir.Unit else dir = nil end
+        local melhor, melhorNota = nil, math.huge
+        for _, p in ipairs(Players:GetPlayers()) do
+            local r = p ~= LocalPlayer and C.raizDe(p)
+            if r then
+                local delta = referencia - r.Position
+                local dist = delta.Magnitude
+                if dist <= CFG.raioAtacante then
+                    local nota = dist
+                    local plano = horizontal(delta)
+                    if dir and plano.Magnitude > 0.1 then
+                        nota = nota - CFG.pesoDirecao * plano.Unit:Dot(dir)
+                    end
+                    if nota < melhorNota then melhor, melhorNota = p, nota end
+                end
+            end
+        end
+        return melhor
+    end
+
+    function C.marcar(player)
+        s.atacante = player
+        s.atacanteAte = os.clock() + CFG.duracaoMarca
+        if C.destaque then
+            C.destaque.Adornee = player and player.Character or nil
+            C.destaque.Enabled = player ~= nil
+        end
+    end
+
+    function C.atacanteAtual()
+        if not s.atacante then return nil end
+        local r = os.clock() <= s.atacanteAte and C.raizDe(s.atacante)
+        if not r then C.marcar(nil) return nil end
+        if C.destaque and C.destaque.Adornee ~= s.atacante.Character then
+            C.destaque.Adornee = s.atacante.Character   -- ele renasceu
+        end
+        return s.atacante, r
+    end
+
     -- ── rastro ────────────────────────────────────────────────────
     function C.limparRastro()
         table.clear(s.historico)
         s.ancora = nil
         s.suspeitaDesde = nil
+        s.episodio = false
         s.segurar = nil
         s.tempoEstavel = 0
+        C.marcar(nil)
     end
 
     function C.gravar(root, apoio, agora)
@@ -14489,20 +14596,39 @@ GS.iniciarRetorno = function()
         if #pontos > 0 then s.ancora = pontos end
     end
 
+    -- Um golpe foi percebido (pela velocidade ou por uma forca colocada no
+    -- boneco): trava o ponto de antes e marca quem bateu.
+    function C.registrarEmpurrao(inicio, direcao, root)
+        s.tempoEstavel = 0
+        if not s.ancora then C.travar(inicio) end
+        local referencia = (s.ancora and s.ancora[1].pos) or (root and root.Position)
+        local quem = referencia and C.acharAtacante(referencia, direcao)
+        if quem then C.marcar(quem) end
+    end
+
     function C.monitorar(char, hum, root, agora)
         if s.pulando and hum.FloorMaterial ~= Enum.Material.Air and agora - s.ultimoPulo > 0.2 then
             s.pulando = false   -- aterrissou: subir rapido volta a ser suspeito
         end
         local proprio = C.movimentoProprio(hum, root)
-        if not proprio and C.empurrado(hum, root, agora) then
-            s.suspeitaDesde = s.suspeitaDesde or agora
-            s.tempoEstavel = 0
-            if not s.ancora and agora - s.suspeitaDesde >= CFG.confirmarEmpurrao then
-                C.travar(s.suspeitaDesde)
+        if not proprio then
+            local empurrado, direcao, forte = C.empurrado(hum, root, agora)
+            if empurrado then
+                s.suspeitaDesde = s.suspeitaDesde or agora
+                s.tempoEstavel = 0
+                -- Com o anti ligado a velocidade e anulada no mesmo frame, entao
+                -- um golpe forte e registrado sem esperar a confirmacao.
+                local confirmado = agora - s.suspeitaDesde >= CFG.confirmarEmpurrao
+                    or (forte and C.protegendo(hum, root))
+                if confirmado and not s.episodio then
+                    s.episodio = true
+                    C.registrarEmpurrao(s.suspeitaDesde, direcao, root)
+                end
+                return
             end
-            return
         end
         s.suspeitaDesde = nil
+        s.episodio = false
 
         if agora - s.ultimaAmostra < CFG.intervaloAmostra then return end
         local passo = math.min(agora - s.ultimaAmostra, CFG.intervaloAmostra * 2)
@@ -14520,29 +14646,190 @@ GS.iniciarRetorno = function()
         end
     end
 
-    -- ── volta ─────────────────────────────────────────────────────
-    function C.alvo()
-        if s.ancora then
-            for _, p in ipairs(s.ancora) do
-                if C.pontoValido(p) then return p end
-            end
-            return nil   -- o chao de antes sumiu: melhor nao chutar outro lugar
+    -- ── anti-arremesso ────────────────────────────────────────────
+    function C.nossa(obj)
+        return GS.recursos.instancias[obj] ~= nil or string.sub(obj.Name, 1, 6) == "Gringo"
+    end
+
+    function C.ehForca(obj)
+        for _, classe in ipairs(CLASSES_FORCA) do
+            if obj:IsA(classe) then return true end
         end
-        for i = #s.historico, 1, -1 do
-            if C.pontoValido(s.historico[i]) then return s.historico[i] end
+        return false
+    end
+
+    -- Le uma forca e diz se ela tem cara de golpe. Retorna a direcao do
+    -- arremesso (Vector3.zero quando e so giro) ou nil.
+    function C.lerGolpe(obj, hum, root)
+        local limite = C.limiteHorizontal(hum)
+        if obj:IsA("BodyVelocity") then
+            local v = obj.Velocity
+            if v.Magnitude > limite then return v end
+        elseif obj:IsA("LinearVelocity") then
+            local modo, v = obj.VelocityConstraintMode, nil
+            if modo == Enum.VelocityConstraintMode.Line then
+                v = obj.LineDirection * obj.LineVelocity
+            elseif modo == Enum.VelocityConstraintMode.Vector then
+                v = obj.VectorVelocity
+            else
+                local p = obj.PlaneVelocity
+                v = Vector3.new(p.X, 0, p.Y)
+            end
+            if v.Magnitude > limite then return v end
+        elseif obj:IsA("BodyAngularVelocity") or obj:IsA("AngularVelocity") then
+            if obj.AngularVelocity.Magnitude > CFG.giroTombo then return Vector3.zero end
+        elseif obj:IsA("VectorForce") or obj:IsA("BodyForce") or obj:IsA("BodyThrust") then
+            local f = obj.Force
+            if f.Magnitude > root.AssemblyMass * workspace.Gravity * 1.5 then return f end
         end
         return nil
     end
 
-    function C.aplicar(hum, root, ponto)
+    function C.anular(obj)
+        local ok = pcall(function() obj:Destroy() end)
+        if not ok then
+            pcall(function()
+                if obj:IsA("BodyMover") then
+                    if obj:IsA("BodyVelocity") or obj:IsA("BodyPosition") then obj.MaxForce = Vector3.zero end
+                    if obj:IsA("BodyAngularVelocity") or obj:IsA("BodyGyro") then obj.MaxTorque = Vector3.zero end
+                else
+                    obj.Enabled = false
+                end
+            end)
+        end
+    end
+
+    -- Varre as forcas novas que entraram no boneco: as que tem cara de golpe
+    -- sao destruidas e o golpe e registrado.
+    function C.vigiarForcas(hum, root, agora)
+        for obj, prazo in pairs(s.forcasVigiadas) do
+            if not obj.Parent or agora > prazo then
+                s.forcasVigiadas[obj] = nil
+            else
+                local ok, direcao = pcall(C.lerGolpe, obj, hum, root)
+                if ok and direcao then
+                    s.forcasVigiadas[obj] = nil
+                    C.anular(obj)
+                    C.registrarEmpurrao(agora, direcao, root)
+                end
+            end
+        end
+    end
+
+    function C.proteger(char, hum, root, agora)
+        C.vigiarForcas(hum, root, agora)
+        if s.estadosBloqueados ~= hum then
+            for _, estado in ipairs(ESTADOS_BLOQUEADOS) do pcall(hum.SetStateEnabled, hum, estado, false) end
+            s.estadosBloqueados = hum
+        end
+        if ESTADOS_ARREMESSO[hum:GetState()] then hum:ChangeState(Enum.HumanoidStateType.GettingUp) end
+        if hum.PlatformStand then hum.PlatformStand = false end
+
+        local v = root.AssemblyLinearVelocity
+        if finito(v) then
+            local novo = v
+            if horizontal(v).Magnitude > C.limiteHorizontal(hum, agora) then
+                local andar = hum.MoveDirection * hum.WalkSpeed
+                novo = Vector3.new(andar.X, v.Y, andar.Z)
+            end
+            if novo.Y > CFG.impulsoVertical and not s.pulando then
+                novo = Vector3.new(novo.X, 0, novo.Z)
+            end
+            if novo ~= v then root.AssemblyLinearVelocity = novo end
+        end
+        local w = root.AssemblyAngularVelocity
+        if finito(w) and (horizontal(w).Magnitude > CFG.giroTombo or math.abs(w.Y) > CFG.giroRodando) then
+            root.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
+
+    function C.liberarEstados()
+        local hum = s.estadosBloqueados
+        s.estadosBloqueados = nil
+        if hum and hum.Parent then
+            for _, estado in ipairs(ESTADOS_BLOQUEADOS) do pcall(hum.SetStateEnabled, hum, estado, true) end
+        end
+    end
+
+    -- Liga os vigias no boneco atual: forca nova entrando e junta do corpo
+    -- (Motor6D) sendo desligada pra ragdoll.
+    function C.prepararPersonagem(char)
+        for _, conn in ipairs(s.connsPersonagem) do conn:Disconnect() end
+        table.clear(s.connsPersonagem)
+        table.clear(s.forcasVigiadas)
+        s.estadosBloqueados = nil
+        s.nasceuEm = os.clock()
+        if not char then return end
+
+        local function vigiarJunta(m)
+            C.conectar(m:GetPropertyChangedSignal("Enabled"), function()
+                if m.Enabled or s.morto then return end
+                local _, hum, root = C.personagem()
+                if hum and C.protegendo(hum, root) then
+                    m.Enabled = true
+                    C.registrarEmpurrao(os.clock(), nil, root)
+                end
+            end, s.connsPersonagem)
+        end
+        for _, d in ipairs(char:GetDescendants()) do
+            if d:IsA("Motor6D") then vigiarJunta(d) end
+        end
+        C.conectar(char.DescendantAdded, function(d)
+            if s.morto then return end
+            if d:IsA("Motor6D") then vigiarJunta(d) return end
+            if os.clock() - s.nasceuEm < CFG.carenciaSpawn then return end
+            if not C.ehForca(d) or C.nossa(d) then return end
+            local _, hum, root = C.personagem()
+            if not (hum and C.protegendo(hum, root)) then return end
+            -- Algumas forcas recebem a velocidade so depois de entrar no boneco:
+            -- ficam vigiadas por um instante antes de serem liberadas.
+            s.forcasVigiadas[d] = os.clock() + CFG.vigiarForca
+            C.vigiarForcas(hum, root, os.clock())
+        end, s.connsPersonagem)
+    end
+
+    -- ── volta ─────────────────────────────────────────────────────
+    function C.destino()
+        if s.irAteAtacante then
+            local _, r = C.atacanteAtual()
+            if r then
+                local cf = r.CFrame * CFrame.new(0, 0, CFG.distanciaAtras)
+                return { cf = cf, pos = cf.Position }, "atacante"
+            end
+        end
+        if s.ancora then
+            for _, p in ipairs(s.ancora) do
+                if C.pontoValido(p) then return p, "ancora" end
+            end
+            return nil   -- o chao de antes sumiu: melhor nao chutar outro lugar
+        end
+        for i = #s.historico, 1, -1 do
+            if C.pontoValido(s.historico[i]) then return s.historico[i], "rastro" end
+        end
+        return nil
+    end
+
+    -- Move o boneco INTEIRO (funciona mesmo com o corpo solto em ragdoll),
+    -- tira a forca do golpe e zera o embalo de todas as partes.
+    function C.aplicar(char, hum, root, cf)
         if hum.Sit then hum.Sit = false end
         if hum.PlatformStand and not flyAtivado then hum.PlatformStand = false end
-        if ESTADOS_ARREMESSO[hum:GetState()] then
-            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+        if ESTADOS_ARREMESSO[hum:GetState()] then hum:ChangeState(Enum.HumanoidStateType.GettingUp) end
+        for _, d in ipairs(char:GetDescendants()) do
+            if d:IsA("Motor6D") and not d.Enabled then
+                d.Enabled = true
+            elseif C.ehForca(d) and not C.nossa(d) then
+                local ok, golpe = pcall(C.lerGolpe, d, hum, root)
+                if ok and golpe then C.anular(d) end
+            end
         end
-        root.CFrame = ponto.cf
-        root.AssemblyLinearVelocity = Vector3.zero
-        root.AssemblyAngularVelocity = Vector3.zero
+        char:PivotTo(cf)
+        for _, d in ipairs(char:GetDescendants()) do
+            if d:IsA("BasePart") then
+                d.AssemblyLinearVelocity = Vector3.zero
+                d.AssemblyAngularVelocity = Vector3.zero
+            end
+        end
     end
 
     function C.voltar()
@@ -14551,47 +14838,52 @@ GS.iniciarRetorno = function()
         if agora - s.ultimoUso < CFG.intervaloTecla then return false end
         local char, hum, root = C.personagem()
         if not char then return false end
-        local ponto = C.alvo()
-        if not ponto then
-            C.avisar(s.ancora and "O chão de antes do empurrão sumiu"
+        local destino, tipo = C.destino()
+        if not destino then
+            C.avisar(s.ancora and "O chão de antes do golpe sumiu"
                 or "Ainda sem ponto salvo · ande um pouco em chão firme")
             return false
         end
         s.ultimoUso = agora
-        local ok, erro = pcall(C.aplicar, hum, root, ponto)
+        local nomeAtacante = tipo == "atacante" and s.atacante.DisplayName or nil
+        local ok, erro = pcall(C.aplicar, char, hum, root, destino.cf)
         if not ok then
             C.avisar("Não deu pra voltar: " .. tostring(erro))
             return false
         end
-        s.segurar = { ponto = ponto, ate = agora + CFG.estabilizar, reaplicados = 0 }
-        -- O rastro recomeca no ponto de volta: apertar de novo nao leva pro
-        -- lugar onde o empurrao tinha jogado.
+        s.segurar = { cf = destino.cf, pos = destino.pos, ate = agora + CFG.estabilizar, reaplicados = 0 }
+        -- O rastro recomeca aqui: apertar de novo nao leva pro lugar onde o
+        -- golpe tinha jogado.
         table.clear(s.historico)
-        table.insert(s.historico, { cf = ponto.cf, pos = ponto.pos, apoio = ponto.apoio, hora = agora })
+        if tipo ~= "atacante" then
+            table.insert(s.historico, { cf = destino.cf, pos = destino.pos, apoio = destino.apoio, hora = agora })
+        end
         s.ancora = nil
         s.suspeitaDesde = nil
+        s.episodio = false
         s.tempoEstavel = 0
-        C.avisar("Voltou!")
+        C.marcar(nil)
+        C.avisar(nomeAtacante and ("Foi até " .. nomeAtacante) or "Voltou!")
         return true
     end
 
-    -- Logo depois de voltar, um empurrao que ainda esteja agindo (ex.: um
-    -- BodyVelocity do golpe) e anulado e a posicao e reaplicada se escapar.
-    function C.segurarPosicao(hum, root, agora)
+    -- Logo depois de voltar, um golpe que ainda esteja agindo e anulado e a
+    -- posicao e reaplicada se o boneco escapar.
+    function C.segurarPosicao(char, hum, root, agora)
         local seg = s.segurar
         if agora > seg.ate then
             s.segurar = nil
             return
         end
         local v = root.AssemblyLinearVelocity
-        if finito(v) and (Vector3.new(v.X, 0, v.Z).Magnitude > C.limiteHorizontal(hum)
+        if finito(v) and (horizontal(v).Magnitude > C.limiteHorizontal(hum, agora)
             or v.Y > CFG.impulsoVertical) then
             root.AssemblyLinearVelocity = Vector3.zero
         end
-        if (root.Position - seg.ponto.pos).Magnitude <= CFG.toleranciaVolta then return end
+        if (root.Position - seg.pos).Magnitude <= CFG.toleranciaVolta then return end
         if seg.reaplicados < CFG.maxReaplicar then
             seg.reaplicados = seg.reaplicados + 1
-            C.aplicar(hum, root, seg.ponto)
+            C.aplicar(char, hum, root, seg.cf)
         else
             s.segurar = nil
             C.avisar("O jogo puxou você de volta · tente de novo")
@@ -14604,13 +14896,21 @@ GS.iniciarRetorno = function()
         local char, hum, root = C.personagem()
         if char and s.ativo then
             if s.segurar then
-                C.segurarPosicao(hum, root, agora)
+                C.segurarPosicao(char, hum, root, agora)
             else
                 C.monitorar(char, hum, root, agora)
             end
+            if C.protegendo(hum, root) then
+                C.proteger(char, hum, root, agora)
+            elseif s.estadosBloqueados then
+                C.liberarEstados()
+            end
+        elseif s.estadosBloqueados then
+            C.liberarEstados()
         end
         if agora >= s.proximaUI then
             s.proximaUI = agora + 0.25
+            C.atacanteAtual()   -- expira a marca de quem saiu, morreu ou passou do tempo
             C.atualizarUI()
         end
     end
@@ -14625,6 +14925,10 @@ GS.iniciarRetorno = function()
             end
             writefile(ARQUIVO_TECLA, s.tecla and s.tecla.Name or "")
         end)
+    end
+
+    function C.teclaLivre(tecla)
+        return not TECLAS_RESERVADAS[tecla] and tecla ~= teclaMenu
     end
 
     function C.carregarTecla()
@@ -14643,10 +14947,6 @@ GS.iniciarRetorno = function()
         end
     end
 
-    function C.teclaLivre(tecla)
-        return not TECLAS_RESERVADAS[tecla] and tecla ~= teclaMenu
-    end
-
     function C.definirTecla(tecla)
         if not C.teclaLivre(tecla) then return false end
         s.tecla = tecla
@@ -14654,7 +14954,7 @@ GS.iniciarRetorno = function()
         s.ativo = true
         C.limparRastro()
         C.salvarTecla()
-        C.avisar("Pronto · levou empurrão, aperta " .. tecla.Name)
+        C.avisar("Pronto · levou golpe, aperta " .. tecla.Name)
         return true
     end
 
@@ -14685,10 +14985,16 @@ GS.iniciarRetorno = function()
         s.aviso = nil
         if s.escolhendo then return "Aperte a tecla que você quer usar · Esc cancela" end
         if not s.tecla then return "Defina uma tecla · depois disso o ponto é marcado sozinho" end
-        if not s.ativo then return "Desligado · tecla " .. s.tecla.Name .. " salva" end
-        if s.ancora then return "Empurrão detectado · aperte " .. s.tecla.Name .. " pra voltar" end
-        return "Ativo · marcando seus passos · tecla " .. s.tecla.Name
+        local t = s.tecla.Name
+        if not s.ativo then return "Desligado · tecla " .. t .. " salva" end
+        if s.irAteAtacante and s.atacante then
+            return "Marcado: " .. s.atacante.DisplayName .. " · aperte " .. t .. " pra ir até ele"
+        end
+        if s.ancora then return "Golpe detectado · aperte " .. t .. " pra voltar" end
+        return "Ativo · marcando seus passos · tecla " .. t
     end
+
+    local function textoChave(rotulo, ligado) return rotulo .. (ligado and ": ON" or ": OFF") end
 
     function C.atualizarUI()
         if s.morto then return end
@@ -14696,9 +15002,9 @@ GS.iniciarRetorno = function()
             C.botaoTecla.Text = s.escolhendo and "PRESSIONE UMA TECLA · ESC CANCELA"
                 or (s.tecla and ("TECLA: " .. s.tecla.Name) or "DEFINIR TECLA")
         end
-        if C.chave then
-            C.chave.Text = s.ativo and "RETORNO INSTANTÂNEO: ON" or "RETORNO INSTANTÂNEO: OFF"
-        end
+        if C.chave then C.chave.Text = textoChave("RETORNO INSTANTÂNEO", s.ativo) end
+        if C.chaveAtacante then C.chaveAtacante.Text = textoChave("IR ATÉ QUEM ME BATEU", s.irAteAtacante) end
+        if C.chaveAnti then C.chaveAnti.Text = textoChave("ANTI-ARREMESSO BRUTAL", s.antiArremesso) end
         if C.texto then
             local texto = C.textoStatus()
             if C.texto.Text ~= texto then C.texto.Text = texto end
@@ -14711,18 +15017,35 @@ GS.iniciarRetorno = function()
         s.ativo = false
         s.escolhendo = false
         C.limparRastro()
+        C.liberarEstados()
+        for _, conn in ipairs(s.connsPersonagem) do conn:Disconnect() end
         for _, conn in ipairs(s.conns) do conn:Disconnect() end
+        table.clear(s.connsPersonagem)
         table.clear(s.conns)
+        table.clear(s.forcasVigiadas)
+        if C.destaque then pcall(function() C.destaque:Destroy() end) end
     end
 
     local grupo = U.grupo(GS.painelRetorno, "Retorno instantâneo",
-        "Defina a tecla · o ponto é marcado sozinho · levou empurrão, aperta e volta", "shield-check", 1)
-    C.botaoTecla = U.pequeno(grupo, "DEFINIR TECLA", nil, 1, "keyboard")
-    C.chave = U.tog(grupo, "Retorno instantâneo", 2, "shield-check")
-    C.texto = U.pequeno(grupo, "", nil, 3, "info")
+        "Defina a tecla · levou golpe, aperta e vai até quem bateu (ou volta pro lugar)", "shield-check", 1)
+    C.botaoTecla    = U.pequeno(grupo, "DEFINIR TECLA", nil, 1, "keyboard")
+    C.chave         = U.tog(grupo, "Retorno instantâneo", 2, "shield-check")
+    C.chaveAtacante = U.tog(grupo, "Ir até quem me bateu", 3, "crosshair")
+    C.chaveAnti     = U.tog(grupo, "Anti-arremesso brutal", 4, "anchor")
+    C.texto         = U.pequeno(grupo, "", nil, 5, "info")
     C.texto.Active = false
     C.texto.AutoButtonColor = false
     C.texto.TextWrapped = true
+
+    C.destaque = GS.novaInstancia("Highlight")
+    C.destaque.Name = "GringoRetornoMarca"
+    C.destaque.FillColor = U.T.on
+    C.destaque.FillTransparency = 0.6
+    C.destaque.OutlineColor = U.T.strokeHi
+    C.destaque.OutlineTransparency = 0
+    C.destaque.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    C.destaque.Enabled = false
+    C.destaque.Parent = ScreenGui
 
     C.conectar(C.botaoTecla.MouseButton1Click, function()
         if escutandoTecla then return end
@@ -14738,11 +15061,20 @@ GS.iniciarRetorno = function()
         end
         C.atualizarUI()
     end)
+    C.conectar(C.chaveAtacante.MouseButton1Click, function()
+        s.irAteAtacante = not s.irAteAtacante
+        C.atualizarUI()
+    end)
+    C.conectar(C.chaveAnti.MouseButton1Click, function()
+        s.antiArremesso = not s.antiArremesso
+        C.atualizarUI()
+    end)
     C.conectar(UserInputService.InputBegan, C.entrada)
     C.conectar(UserInputService.JumpRequest, function()
         s.ultimoPulo = os.clock()
         s.pulando = true
     end)
+    C.conectar(LocalPlayer.CharacterAdded, C.prepararPersonagem)
     C.conectar(RunService.Heartbeat, function()
         local ok, erro = pcall(C.passo)
         if not ok and os.clock() >= (s.proximoErro or 0) then
@@ -14752,6 +15084,8 @@ GS.iniciarRetorno = function()
     end)
     C.conectar(ScreenGui.Destroying, C.desligar)
 
+    C.prepararPersonagem(LocalPlayer.Character)
+    s.nasceuEm = -math.huge   -- o boneco atual ja estava em jogo: sem carencia
     C.carregarTecla()
     C.atualizarUI()
     GS.controladorRetorno = C
