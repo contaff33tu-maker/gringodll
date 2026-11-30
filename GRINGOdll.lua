@@ -14320,419 +14320,444 @@ GS.iniciarCameraLonge = function()
 end
 GS.rodar("Câmera longe",GS.iniciarCameraLonge,GS.painelPersonagem)
 
---   RETORNO SEGURO — TELEPORTE > PLAYERS
+-- ═══════════════════════════════════════════════════════════════
+--   RETORNO INSTANTÂNEO — TELEPORTE > PLAYERS
+-- ═══════════════════════════════════════════════════════════════
+--   1. Defina a tecla: o retorno liga sozinho e a tecla fica salva
+--      pras proximas execucoes.
+--   2. Enquanto voce anda em chao firme, cada passo vira um ponto
+--      do rastro (automatico, sem precisar marcar nada).
+--   3. Se algo te arremessar (velocidade que andando nao da, ragdoll
+--      ou impulso pra cima sem ter pulado), o ultimo ponto de ANTES
+--      do empurrao fica travado como destino.
+--   4. Apertou a tecla: volta na hora pra esse ponto, sem renascer.
+--   O ponto travado sobrevive a morte e se libera sozinho depois de
+--   alguns segundos andando normal sem levar outro empurrao.
+--   Voo, modo livre, farm e assento nao contam como empurrao.
+-- ═══════════════════════════════════════════════════════════════
 GS.iniciarRetorno = function()
     local U = GS.ui
     if not U or not GS.painelRetorno then error("Tela de retorno indisponivel") end
-    local C = {}
-    local s = {
-        ativo=false, escolhendo=false, tecla=nil, destino=nil,
-        ultimoUso=-math.huge, ultimaAmostra=-math.huge,
-        historico={}, conns={}, pendente=nil, id=0,
-        morto=false, remoto=nil, remotoConn=nil,
-        mensagem="Defina uma tecla; o ponto seguro sera atualizado ao caminhar.",
-        proximaPonte=0, proximaUI=0, sucessos=0, falhas=0,
-    }
-    C.s = s
-    C.cfg = {
-        intervalo=0.1, movimento=0.3, maxHistorico=32, normal=0.55,
-        alturaMinima=25, velocidadeVertical=12, velocidadeMaxima=180,
-        timeoutPonte=1.5, cooldown=2, tolerancia=6,
-        prazoMinimo=20, tentativas=3, esperaVerificacao=0.3,
-    }
-    GS.resetMesmoLugar = false
-    GS.resetStatus = nil
-    GS.retornoSeguro = s
 
-    function C.conectar(signal,fn)
-        local conn = GS.conectar(signal,fn)
-        table.insert(s.conns,conn)
+    local CFG = {
+        intervaloAmostra  = 0.1,   -- s entre leituras do rastro
+        movimentoMinimo   = 0.5,   -- studs pra virar um ponto novo
+        maxHistorico      = 40,    -- pontos guardados no rastro
+        normalMinima      = 0.55,  -- inclinacao maxima do chao aceito
+        alturaMinimaVoid  = 25,    -- studs acima do FallenPartsDestroyHeight
+        verticalEstavel   = 12,    -- studs/s verticais pra considerar parado no chao
+        fatorEmpurrao     = 1.8,   -- horizontal acima de WalkSpeed x fator = empurrao
+        empurraoMinimo    = 38,    -- studs/s, piso do limite horizontal
+        impulsoVertical   = 45,    -- studs/s pra cima sem ter pulado = empurrao
+        movimentoRagdoll  = 12,    -- studs/s minimos pra ragdoll contar como arremesso
+        confirmarEmpurrao = 0.08,  -- s com a condicao ativa antes de travar
+        destravarApos     = 10,    -- s andando normal pra liberar o ponto travado
+        estabilizar       = 0.35,  -- s segurando a posicao depois de voltar
+        toleranciaVolta   = 4,     -- studs de desvio que forcam reaplicar a volta
+        maxReaplicar      = 3,     -- reaplicacoes dentro da janela de estabilizar
+        intervaloTecla    = 0.2,   -- s minimos entre duas voltas
+        duracaoAviso      = 2.5,   -- s que um aviso fica no status
+    }
+    local PASTA_CONFIG  = "GringoScripts"
+    local ARQUIVO_TECLA = PASTA_CONFIG .. "/RetornoTecla.txt"
+    local TECLAS_RESERVADAS = {
+        [Enum.KeyCode.Unknown] = true, [Enum.KeyCode.Escape] = true,
+        [Enum.KeyCode.K] = true, [Enum.KeyCode.L] = true,   -- regenerar / ultimo chao
+        [Enum.KeyCode.W] = true, [Enum.KeyCode.A] = true,
+        [Enum.KeyCode.S] = true, [Enum.KeyCode.D] = true,
+        [Enum.KeyCode.Space] = true,
+    }
+    local ESTADOS_ARREMESSO = {
+        [Enum.HumanoidStateType.Ragdoll]     = true,
+        [Enum.HumanoidStateType.FallingDown] = true,
+        [Enum.HumanoidStateType.Physics]     = true,
+    }
+
+    local s = {
+        ativo = false, escolhendo = false, tecla = nil, morto = false,
+        historico = {},       -- rastro de pontos seguros (mais novo no fim)
+        ancora = nil,         -- pontos de antes do empurrao (mais novo primeiro)
+        tempoEstavel = 0,     -- s andando normal desde o ultimo empurrao
+        suspeitaDesde = nil,  -- inicio da condicao de empurrao em andamento
+        pulando = false,      -- pulo proprio em andamento (super pulo incluso)
+        segurar = nil,        -- { ponto, ate, reaplicados } logo apos voltar
+        aviso = nil,          -- { texto, ate } mensagem temporaria do status
+        ultimaAmostra = -math.huge, ultimoPulo = -math.huge, ultimoUso = -math.huge,
+        proximaUI = 0, conns = {},
+    }
+    GS.retornoSeguro = s   -- o atalho K/L consulta s.escolhendo
+
+    local C = { s = s, cfg = CFG }
+    local raio = RaycastParams.new()
+    raio.FilterType = Enum.RaycastFilterType.Exclude
+    raio.RespectCanCollide = true
+    raio.IgnoreWater = true
+
+    -- ── utilitarios ───────────────────────────────────────────────
+    function C.conectar(sinal, fn)
+        local conn = GS.conectar(sinal, fn)
+        table.insert(s.conns, conn)
         return conn
     end
-    function C.finito(n)
-        return type(n)=="number" and n==n and n>-math.huge and n<math.huge
+
+    local function finito(v)
+        return v ~= nil and v.X == v.X and v.Y == v.Y and v.Z == v.Z
+            and math.abs(v.X) < math.huge and math.abs(v.Y) < math.huge and math.abs(v.Z) < math.huge
     end
-    function C.vetor(v)
-        return v and C.finito(v.X) and C.finito(v.Y) and C.finito(v.Z)
-    end
+
     function C.personagem()
         local char = LocalPlayer.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         local root = char and char:FindFirstChild("HumanoidRootPart")
-        if not char or not char.Parent or not hum or not root then return end
-        if hum.Health<=0 or not root.Parent or not C.vetor(root.Position) then return end
-        return char,hum,root
+        if not (hum and root) or hum.Health <= 0 or not finito(root.Position) then return end
+        return char, hum, root
     end
-    function C.piso(char,hum,root)
-        if hum.Sit or hum.PlatformStand or root.Anchored then return nil,"imobilizado" end
-        if hum.FloorMaterial==Enum.Material.Air then return nil,"no_ar" end
-        if not C.vetor(root.AssemblyLinearVelocity) then return nil,"velocidade_invalida" end
-        if math.abs(root.AssemblyLinearVelocity.Y)>C.cfg.velocidadeVertical then
-            return nil,"queda"
-        end
-        if root.AssemblyLinearVelocity.Magnitude>C.cfg.velocidadeMaxima then
-            return nil,"movimento_instavel"
-        end
-        if root.Position.Y<=workspace.FallenPartsDestroyHeight+C.cfg.alturaMinima then
-            return nil,"void"
-        end
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = {char}
-        params.RespectCanCollide = true
-        params.IgnoreWater = true
-        local comprimento = math.max(7,hum.HipHeight+root.Size.Y*0.5+3)
-        local hit = workspace:Raycast(root.Position,Vector3.new(0,-comprimento,0),params)
-        if not hit or not C.vetor(hit.Position) or hit.Normal.Y<C.cfg.normal then
-            return nil,"sem_chao_estavel"
-        end
+
+    function C.nomeTecla()
+        return s.tecla and s.tecla.Name or "a tecla"
+    end
+
+    -- Funcoes do proprio painel (ou do jogo) que movem o boneco de proposito.
+    function C.movimentoProprio(hum, root)
+        return flyAtivado or ghostAtivado or GS.farmaDirecao ~= nil
+            or hum.Sit or root.Anchored
+    end
+
+    function C.limiteHorizontal(hum)
+        return math.max(CFG.empurraoMinimo, hum.WalkSpeed * CFG.fatorEmpurrao)
+    end
+
+    -- ── deteccao ──────────────────────────────────────────────────
+    function C.empurrado(hum, root, agora)
+        local v = root.AssemblyLinearVelocity
+        if not finito(v) then return false end
+        if Vector3.new(v.X, 0, v.Z).Magnitude > C.limiteHorizontal(hum) then return true end
+        if v.Y > CFG.impulsoVertical and not s.pulando then return true end
+        return ESTADOS_ARREMESSO[hum:GetState()] == true and v.Magnitude > CFG.movimentoRagdoll
+    end
+
+    -- Chao firme embaixo do boneco: ancorado, pouco inclinado, fora do void
+    -- e que nao seja outro personagem. Retorna a peca de apoio ou nil.
+    function C.chaoFirme(char, hum, root)
+        if hum.PlatformStand or hum.FloorMaterial == Enum.Material.Air then return nil end
+        local v = root.AssemblyLinearVelocity
+        if not finito(v) or math.abs(v.Y) > CFG.verticalEstavel then return nil end
+        if root.Position.Y <= workspace.FallenPartsDestroyHeight + CFG.alturaMinimaVoid then return nil end
+        raio.FilterDescendantsInstances = { char }
+        local alcance = math.max(7, hum.HipHeight + root.Size.Y * 0.5 + 3)
+        local hit = workspace:Raycast(root.Position, Vector3.new(0, -alcance, 0), raio)
+        if not hit or hit.Normal.Y < CFG.normalMinima then return nil end
         local apoio = hit.Instance
-        if not apoio or not apoio.Parent then return nil,"apoio_removido" end
+        if not apoio or not apoio.Parent then return nil end
         local modelo = apoio:FindFirstAncestorOfClass("Model")
-        if modelo and modelo:FindFirstChildOfClass("Humanoid") then
-            return nil,"outro_personagem"
+        if modelo and modelo:FindFirstChildOfClass("Humanoid") then return nil end
+        if apoio:IsA("BasePart") and not apoio.Anchored then return nil end
+        return apoio
+    end
+
+    function C.pontoValido(p)
+        return p ~= nil and p.apoio ~= nil and p.apoio.Parent ~= nil
+            and p.pos.Y > workspace.FallenPartsDestroyHeight + CFG.alturaMinimaVoid
+    end
+
+    -- ── rastro ────────────────────────────────────────────────────
+    function C.limparRastro()
+        table.clear(s.historico)
+        s.ancora = nil
+        s.suspeitaDesde = nil
+        s.segurar = nil
+        s.tempoEstavel = 0
+    end
+
+    function C.gravar(root, apoio, agora)
+        local ultimo = s.historico[#s.historico]
+        if ultimo and (root.Position - ultimo.pos).Magnitude < CFG.movimentoMinimo then
+            ultimo.hora = agora   -- parado no mesmo lugar: so renova o horario
+            return
         end
-        if apoio:IsA("BasePart") and not apoio.Anchored then
-            return nil,"apoio_movel"
+        table.insert(s.historico, { cf = root.CFrame, pos = root.Position, apoio = apoio, hora = agora })
+        if #s.historico > CFG.maxHistorico then table.remove(s.historico, 1) end
+    end
+
+    -- Guarda os pontos gravados antes do inicio do empurrao como destino.
+    function C.travar(inicio)
+        local pontos = {}
+        for i = #s.historico, 1, -1 do
+            local p = s.historico[i]
+            if p.hora <= inicio then table.insert(pontos, p) end
         end
-        return hit
+        if #pontos > 0 then s.ancora = pontos end
     end
-    function C.candidato()
-        local char,hum,root = C.personagem()
-        if not char then return nil,"sem_personagem" end
-        local hit,motivo = C.piso(char,hum,root)
-        if not hit then return nil,motivo end
-        return {
-            cf=root.CFrame, pos=root.Position, apoio=hit.Instance,
-            normal=hit.Normal, chao=hit.Position, hora=os.clock(), char=char,
-        }
-    end
-    function C.valido(ponto)
-        if not ponto or not C.vetor(ponto.pos) or not ponto.cf then return false end
-        if ponto.pos.Y<=workspace.FallenPartsDestroyHeight+C.cfg.alturaMinima then return false end
-        if not ponto.apoio or not ponto.apoio.Parent then return false end
-        if ponto.apoio:IsA("BasePart") and not ponto.apoio.Anchored then return false end
-        return true
-    end
-    function C.salvar(forcar)
-        if s.morto or not s.ativo or s.pendente then return false,"pausado" end
-        local ponto,motivo = C.candidato()
-        if not ponto then return false,motivo end
-        if not forcar and s.destino and (ponto.pos-s.destino.pos).Magnitude<C.cfg.movimento then
-            return false,"sem_movimento"
+
+    function C.monitorar(char, hum, root, agora)
+        if s.pulando and hum.FloorMaterial ~= Enum.Material.Air and agora - s.ultimoPulo > 0.2 then
+            s.pulando = false   -- aterrissou: subir rapido volta a ser suspeito
         end
-        s.destino = ponto
-        table.insert(s.historico,ponto)
-        while #s.historico>C.cfg.maxHistorico do table.remove(s.historico,1) end
-        return true
+        local proprio = C.movimentoProprio(hum, root)
+        if not proprio and C.empurrado(hum, root, agora) then
+            s.suspeitaDesde = s.suspeitaDesde or agora
+            s.tempoEstavel = 0
+            if not s.ancora and agora - s.suspeitaDesde >= CFG.confirmarEmpurrao then
+                C.travar(s.suspeitaDesde)
+            end
+            return
+        end
+        s.suspeitaDesde = nil
+
+        if agora - s.ultimaAmostra < CFG.intervaloAmostra then return end
+        local passo = math.min(agora - s.ultimaAmostra, CFG.intervaloAmostra * 2)
+        s.ultimaAmostra = agora
+        local apoio = not proprio and C.chaoFirme(char, hum, root)
+        if not apoio then return end
+
+        C.gravar(root, apoio, agora)
+        if s.ancora then
+            s.tempoEstavel = s.tempoEstavel + passo
+            if s.tempoEstavel >= CFG.destravarApos then
+                s.ancora = nil
+                s.tempoEstavel = 0
+            end
+        end
     end
-    function C.escolherPonto()
-        if C.valido(s.destino) then return s.destino end
-        for i=#s.historico,1,-1 do
-            if C.valido(s.historico[i]) then return s.historico[i] end
+
+    -- ── volta ─────────────────────────────────────────────────────
+    function C.alvo()
+        if s.ancora then
+            for _, p in ipairs(s.ancora) do
+                if C.pontoValido(p) then return p end
+            end
+            return nil   -- o chao de antes sumiu: melhor nao chutar outro lugar
+        end
+        for i = #s.historico, 1, -1 do
+            if C.pontoValido(s.historico[i]) then return s.historico[i] end
         end
         return nil
     end
-    function C.status(texto)
-        s.mensagem = texto
-        if C.texto and C.texto.Parent then C.texto.Text = texto end
-    end
-    function C.atualizarUI()
-        if s.morto then return end
-        if C.tecla then
-            C.tecla.Text = s.escolhendo and "PRESSIONE UMA TECLA · ESC CANCELA"
-                or (s.tecla and ("TECLA: "..s.tecla.Name) or "DEFINIR TECLA")
+
+    function C.aplicar(hum, root, ponto)
+        if hum.Sit then hum.Sit = false end
+        if hum.PlatformStand and not flyAtivado then hum.PlatformStand = false end
+        if ESTADOS_ARREMESSO[hum:GetState()] then
+            hum:ChangeState(Enum.HumanoidStateType.GettingUp)
         end
-        if C.ativar then
-            C.ativar.Text = s.pendente and "RETORNO EM ANDAMENTO"
-                or (s.ativo and "RETORNO SEGURO: ON" or "RETORNO SEGURO: OFF")
-        end
+        root.CFrame = ponto.cf
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
     end
-    function C.pausarMovimento()
-        for _,nome in ipairs({
-            "pararFarmaFrascos","pararFarmaLucky","pararFarmaTesouro","pararFarmaNome",
-        }) do
-            if type(GS[nome])=="function" then
-                local ok,erro = pcall(GS[nome])
-                if not ok then warn("[DEBUG-BOT]: Pausa de retorno:",nome,erro) end
-            end
-        end
-        GS.farmaDirecao = nil
-        pcall(function() if ghostAtivado then alternarGhost() end end)
-        pcall(function() if flyAtivado then alternarFly() end end)
-        pcall(function() if GS.limparCarregar then GS.limparCarregar() end end)
-    end
-    function C.pedidoAtual(p)
-        return not s.morto and s.pendente==p and p.id==s.id and ScreenGui.Parent~=nil
-    end
-    function C.finalizar(p,sucesso,motivo)
-        if not C.pedidoAtual(p) then return end
-        s.pendente = nil
-        s.ultimoUso = os.clock()
-        if sucesso then
-            s.sucessos = s.sucessos+1
-            -- Continua no ponto de retorno; nao grava o spawn intermediario.
-            s.destino = p.ponto
-            C.status("Retorno confirmado · salvamento automatico retomado")
-        else
-            s.falhas = s.falhas+1
-            C.status("Retorno interrompido: "..tostring(motivo))
-        end
-        s.ultimaAmostra = os.clock()
-        C.atualizarUI()
-        print("[DEBUG-BOT]: Retorno",sucesso and "confirmado" or "falhou",motivo or "")
-    end
-    function C.resetLocal(p)
-        if not C.pedidoAtual(p) or p.resetSolicitado or p.servidor then return end
-        p.resetSolicitado = true
-        p.fase = "renascendo"
-        C.status("Renascendo · aguardando o tempo normal do servidor")
-        if type(GS.renascer)~="function" then
-            C.finalizar(p,false,"reset indisponivel")
-            return
-        end
-        local ok,erro = pcall(GS.renascer)
-        if not ok then C.finalizar(p,false,tostring(erro)) end
-    end
-    function C.ack(comando,dados)
-        local p = s.pendente
-        if comando~="return" or type(dados)~="table" or not p then return end
-        if dados.id~=p.id or not C.pedidoAtual(p) then return end
-        if dados.ok~=true then
-            -- Sem confirmacao de reset, o caminho local ainda pode ser usado.
-            if not p.servidor then
-                C.resetLocal(p)
-            else
-                C.finalizar(p,false,dados.reason or "servidor recusou")
-            end
-            return
-        end
-        if dados.phase=="accepted" then
-            p.servidor = true
-            p.fase = "servidor"
-            C.status("Retorno autorizado · servidor carregando personagem")
-        elseif dados.phase=="completed" then
-            p.servidor = true
-            p.concluidoServidor = true
-            p.concluidoEm = os.clock()
-            if C.vetor(dados.position) then p.posServidor = dados.position end
-            C.status("Servidor concluiu · verificando personagem")
-        end
-    end
-    function C.procurarPonte()
-        if s.remoto and s.remoto.Parent then return s.remoto end
-        if s.remotoConn then s.remotoConn:Disconnect(); s.remotoConn=nil end
-        s.remoto = nil
-        local rs = game:GetService("ReplicatedStorage")
-        local remoto = rs:FindFirstChild("GringoPanelBridge")
-        if not remoto or not remoto:IsA("RemoteEvent") then return nil end
-        s.remoto = remoto
-        s.remotoConn = GS.conectar(remoto.OnClientEvent,C.ack)
-        return remoto
-    end
-    function C.solicitar()
-        if s.morto or not s.ativo or s.escolhendo or s.pendente then return false,"ocupado" end
-        if os.clock()-s.ultimoUso<C.cfg.cooldown then return false,"intervalo" end
-        local char = C.personagem()
-        if not char then return false,"sem_personagem" end
-        C.salvar(true)
-        local ponto = C.escolherPonto()
+
+    function C.voltar()
+        if s.morto or not s.ativo or s.escolhendo then return false end
+        local agora = os.clock()
+        if agora - s.ultimoUso < CFG.intervaloTecla then return false end
+        local char, hum, root = C.personagem()
+        if not char then return false end
+        local ponto = C.alvo()
         if not ponto then
-            C.status("Aguarde em um chao firme para registrar o primeiro ponto")
-            return false,"sem_ponto_seguro"
+            C.avisar(s.ancora and "O chão de antes do empurrão sumiu"
+                or "Ainda sem ponto salvo · ande um pouco em chão firme")
+            return false
         end
-        s.id = s.id+1
-        local p = {
-            id=s.id, ponto=ponto, antigo=char, inicio=os.clock(),
-            prazo=os.clock()+math.max(C.cfg.prazoMinimo,Players.RespawnTime+12),
-            fase="solicitando", servidor=false, resetSolicitado=false,
-            tentativas=0, proximaTentativa=0,
-        }
-        s.pendente = p
-        s.ultimoUso = os.clock()
-        C.pausarMovimento()
-        C.atualizarUI()
-        local remoto = C.procurarPonte()
-        local enviou = false
-        if remoto then
-            enviou = pcall(function()
-                remoto:FireServer("return",{id=p.id,version=1})
-            end)
+        s.ultimoUso = agora
+        local ok, erro = pcall(C.aplicar, hum, root, ponto)
+        if not ok then
+            C.avisar("Não deu pra voltar: " .. tostring(erro))
+            return false
         end
-        if enviou then
-            p.enviadoServidor = true
-            C.status("Solicitando retorno ao servidor de playtest")
-        else
-            C.resetLocal(p)
-        end
+        s.segurar = { ponto = ponto, ate = agora + CFG.estabilizar, reaplicados = 0 }
+        -- O rastro recomeca no ponto de volta: apertar de novo nao leva pro
+        -- lugar onde o empurrao tinha jogado.
+        table.clear(s.historico)
+        table.insert(s.historico, { cf = ponto.cf, pos = ponto.pos, apoio = ponto.apoio, hora = agora })
+        s.ancora = nil
+        s.suspeitaDesde = nil
+        s.tempoEstavel = 0
+        C.avisar("Voltou!")
         return true
     end
-    function C.verificar(p,char,root)
-        if not C.pedidoAtual(p) or char==p.antigo then return false end
-        local destino = p.posServidor or p.ponto.pos
-        if (root.Position-destino).Magnitude<=C.cfg.tolerancia then
-            if not p.pertoEm then p.pertoEm=os.clock() end
-            if os.clock()-p.pertoEm>=C.cfg.esperaVerificacao then
-                C.finalizar(p,true,"posicao estavel")
-                return true
-            end
-        else
-            p.pertoEm = nil
-        end
-        return false
-    end
-    function C.aplicarLocal(p,char,hum,root)
-        if p.servidor or not C.pedidoAtual(p) or char==p.antigo then return end
-        if not C.valido(p.ponto) then
-            C.finalizar(p,false,"o apoio salvo foi removido")
+
+    -- Logo depois de voltar, um empurrao que ainda esteja agindo (ex.: um
+    -- BodyVelocity do golpe) e anulado e a posicao e reaplicada se escapar.
+    function C.segurarPosicao(hum, root, agora)
+        local seg = s.segurar
+        if agora > seg.ate then
+            s.segurar = nil
             return
         end
-        if os.clock()<p.proximaTentativa then return end
-        if p.tentativas>=C.cfg.tentativas then
-            C.finalizar(p,false,"o jogo corrigiu a posicao")
-            return
-        end
-        p.tentativas = p.tentativas+1
-        p.proximaTentativa = os.clock()+0.8
-        p.fase = "verificando"
-        local ok,erro = pcall(function()
-            hum.Sit = false
-            hum.PlatformStand = false
-            root.CFrame = p.ponto.cf
+        local v = root.AssemblyLinearVelocity
+        if finito(v) and (Vector3.new(v.X, 0, v.Z).Magnitude > C.limiteHorizontal(hum)
+            or v.Y > CFG.impulsoVertical) then
             root.AssemblyLinearVelocity = Vector3.zero
-            root.AssemblyAngularVelocity = Vector3.zero
-        end)
-        if not ok then
-            C.finalizar(p,false,tostring(erro))
-            return
         end
-        C.status("Verificando retorno · tentativa "..p.tentativas)
+        if (root.Position - seg.ponto.pos).Magnitude <= CFG.toleranciaVolta then return end
+        if seg.reaplicados < CFG.maxReaplicar then
+            seg.reaplicados = seg.reaplicados + 1
+            C.aplicar(hum, root, seg.ponto)
+        else
+            s.segurar = nil
+            C.avisar("O jogo puxou você de volta · tente de novo")
+        end
     end
+
     function C.passo()
         if s.morto then return end
         local agora = os.clock()
-        local p = s.pendente
-        if p then
-            if agora>p.prazo then
-                C.finalizar(p,false,"tempo de resposta excedido")
-                return
-            end
-            if not p.servidor and not p.resetSolicitado and agora-p.inicio>C.cfg.timeoutPonte then
-                if p.enviadoServidor then
-                    if not p.avisouDemora then
-                        p.avisouDemora = true
-                        C.status("Servidor sem resposta · aguardando sem duplicar o reset")
-                    end
-                else
-                    C.resetLocal(p)
-                end
-            end
-            local char,hum,root = C.personagem()
-            if char and char~=p.antigo then
-                if C.verificar(p,char,root) then return end
-                if not p.servidor then C.aplicarLocal(p,char,hum,root) end
-            end
-        elseif s.ativo and agora-s.ultimaAmostra>=C.cfg.intervalo then
-            s.ultimaAmostra = agora
-            local gravou = C.salvar(false)
-            if gravou then
-                local pos = s.destino.pos
-                C.status(string.format("Ponto automatico: %.0f, %.0f, %.0f · tecla %s",
-                    pos.X,pos.Y,pos.Z,s.tecla and s.tecla.Name or "?"))
+        local char, hum, root = C.personagem()
+        if char and s.ativo then
+            if s.segurar then
+                C.segurarPosicao(hum, root, agora)
+            else
+                C.monitorar(char, hum, root, agora)
             end
         end
-        if agora>=s.proximaUI then
-            s.proximaUI = agora+0.25
+        if agora >= s.proximaUI then
+            s.proximaUI = agora + 0.25
             C.atualizarUI()
         end
     end
-    function C.definirTecla(tecla)
-        if tecla==Enum.KeyCode.Unknown or tecla==Enum.KeyCode.Escape
-            or tecla==Enum.KeyCode.K or tecla==Enum.KeyCode.L or tecla==teclaMenu then
-            return false
+
+    -- ── tecla ─────────────────────────────────────────────────────
+    function C.salvarTecla()
+        pcall(function()
+            if type(writefile) ~= "function" then return end
+            if type(isfolder) == "function" and type(makefolder) == "function"
+                and not isfolder(PASTA_CONFIG) then
+                makefolder(PASTA_CONFIG)
+            end
+            writefile(ARQUIVO_TECLA, s.tecla and s.tecla.Name or "")
+        end)
+    end
+
+    function C.carregarTecla()
+        local ok, conteudo = pcall(function()
+            if type(readfile) ~= "function" then return nil end
+            if type(isfile) == "function" and not isfile(ARQUIVO_TECLA) then return nil end
+            return readfile(ARQUIVO_TECLA)
+        end)
+        if not ok or type(conteudo) ~= "string" then return end
+        local nome = conteudo:match("^%s*(.-)%s*$")
+        if nome == "" then return end
+        local achou, tecla = pcall(function() return Enum.KeyCode[nome] end)
+        if achou and typeof(tecla) == "EnumItem" and C.teclaLivre(tecla) then
+            s.tecla = tecla
+            s.ativo = true
         end
+    end
+
+    function C.teclaLivre(tecla)
+        return not TECLAS_RESERVADAS[tecla] and tecla ~= teclaMenu
+    end
+
+    function C.definirTecla(tecla)
+        if not C.teclaLivre(tecla) then return false end
         s.tecla = tecla
         s.escolhendo = false
         s.ativo = true
-        C.salvar(true)
-        C.atualizarUI()
-        C.status("Retorno ativo · caminhe para atualizar o ponto automaticamente")
+        C.limparRastro()
+        C.salvarTecla()
+        C.avisar("Pronto · levou empurrão, aperta " .. tecla.Name)
         return true
     end
-    function C.entrada(input,processado)
-        if input.UserInputType~=Enum.UserInputType.Keyboard then return end
+
+    function C.entrada(input, processado)
+        if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
         if UserInputService:GetFocusedTextBox() or escutandoTecla then return end
         if s.escolhendo then
-            if input.KeyCode==Enum.KeyCode.Escape then
+            if input.KeyCode == Enum.KeyCode.Escape then
                 s.escolhendo = false
-                C.atualizarUI()
-                return
+            elseif not C.definirTecla(input.KeyCode) then
+                C.avisar("Tecla em uso (K, L, WASD, espaço ou menu) · escolha outra")
             end
-            if not C.definirTecla(input.KeyCode) then
-                C.status("Tecla reservada; escolha outra diferente de K, L e menu")
-            end
+            C.atualizarUI()
             return
         end
-        if processado or input.KeyCode~=s.tecla or input.KeyCode==teclaMenu then return end
-        C.solicitar()
+        if processado or input.KeyCode ~= s.tecla then return end
+        C.voltar()
     end
+
+    -- ── interface ─────────────────────────────────────────────────
+    function C.avisar(texto)
+        s.aviso = { texto = texto, ate = os.clock() + CFG.duracaoAviso }
+        C.atualizarUI()
+    end
+
+    function C.textoStatus()
+        if s.aviso and os.clock() < s.aviso.ate then return s.aviso.texto end
+        s.aviso = nil
+        if s.escolhendo then return "Aperte a tecla que você quer usar · Esc cancela" end
+        if not s.tecla then return "Defina uma tecla · depois disso o ponto é marcado sozinho" end
+        if not s.ativo then return "Desligado · tecla " .. s.tecla.Name .. " salva" end
+        if s.ancora then return "Empurrão detectado · aperte " .. s.tecla.Name .. " pra voltar" end
+        return "Ativo · marcando seus passos · tecla " .. s.tecla.Name
+    end
+
+    function C.atualizarUI()
+        if s.morto then return end
+        if C.botaoTecla then
+            C.botaoTecla.Text = s.escolhendo and "PRESSIONE UMA TECLA · ESC CANCELA"
+                or (s.tecla and ("TECLA: " .. s.tecla.Name) or "DEFINIR TECLA")
+        end
+        if C.chave then
+            C.chave.Text = s.ativo and "RETORNO INSTANTÂNEO: ON" or "RETORNO INSTANTÂNEO: OFF"
+        end
+        if C.texto then
+            local texto = C.textoStatus()
+            if C.texto.Text ~= texto then C.texto.Text = texto end
+        end
+    end
+
     function C.desligar()
         if s.morto then return end
         s.morto = true
         s.ativo = false
         s.escolhendo = false
-        s.id = s.id+1
-        s.pendente = nil
-        for _,conn in ipairs(s.conns) do conn:Disconnect() end
+        C.limparRastro()
+        for _, conn in ipairs(s.conns) do conn:Disconnect() end
         table.clear(s.conns)
-        if s.remotoConn then s.remotoConn:Disconnect(); s.remotoConn=nil end
-        s.remoto = nil
-        table.clear(s.historico)
     end
-    local grupo = U.grupo(GS.painelRetorno,"Retorno seguro",
-        "A tecla renasce e retorna. O ponto e salvo automaticamente ao caminhar.","shield-check",1)
-    C.tecla = U.pequeno(grupo,"DEFINIR TECLA",nil,1,"keyboard")
-    C.ativar = U.tog(grupo,"Retorno seguro",2,"shield-check")
-    C.texto = U.pequeno(grupo,s.mensagem,nil,3,"info")
+
+    local grupo = U.grupo(GS.painelRetorno, "Retorno instantâneo",
+        "Defina a tecla · o ponto é marcado sozinho · levou empurrão, aperta e volta", "shield-check", 1)
+    C.botaoTecla = U.pequeno(grupo, "DEFINIR TECLA", nil, 1, "keyboard")
+    C.chave = U.tog(grupo, "Retorno instantâneo", 2, "shield-check")
+    C.texto = U.pequeno(grupo, "", nil, 3, "info")
     C.texto.Active = false
     C.texto.AutoButtonColor = false
     C.texto.TextWrapped = true
-    C.conectar(C.tecla.MouseButton1Click,function()
-        if s.pendente or escutandoTecla then return end
-        s.escolhendo = true
+
+    C.conectar(C.botaoTecla.MouseButton1Click, function()
+        if escutandoTecla then return end
+        s.escolhendo = not s.escolhendo
         C.atualizarUI()
     end)
-    C.conectar(C.ativar.MouseButton1Click,function()
-        if s.pendente then
-            C.status("Aguarde o retorno terminar antes de desativar")
-            return
-        end
+    C.conectar(C.chave.MouseButton1Click, function()
         if not s.tecla then
             s.escolhendo = true
         else
             s.ativo = not s.ativo
-            if s.ativo then C.salvar(true) end
-            C.status(s.ativo and "Salvamento automatico ativado" or "Retorno desativado")
+            C.limparRastro()
         end
         C.atualizarUI()
     end)
-    C.conectar(UserInputService.InputBegan,C.entrada)
-    C.conectar(RunService.Heartbeat,function()
-        local ok,erro = pcall(C.passo)
-        if not ok then
-            if s.pendente then C.finalizar(s.pendente,false,tostring(erro)) end
-            if os.clock()>=(s.proximoErro or 0) then
-                s.proximoErro = os.clock()+5
-                warn("[DEBUG-BOT]: Retorno seguro:",erro)
-            end
+    C.conectar(UserInputService.InputBegan, C.entrada)
+    C.conectar(UserInputService.JumpRequest, function()
+        s.ultimoPulo = os.clock()
+        s.pulando = true
+    end)
+    C.conectar(RunService.Heartbeat, function()
+        local ok, erro = pcall(C.passo)
+        if not ok and os.clock() >= (s.proximoErro or 0) then
+            s.proximoErro = os.clock() + 5
+            warn("[DEBUG-BOT]: Retorno instantâneo:", erro)
         end
     end)
-    C.conectar(ScreenGui.Destroying,C.desligar)
-    GS.controladorRetorno = C
+    C.conectar(ScreenGui.Destroying, C.desligar)
+
+    C.carregarTecla()
     C.atualizarUI()
+    GS.controladorRetorno = C
     return C
 end
-GS.rodar("Retorno seguro", GS.iniciarRetorno, GS.painelRetorno)
+GS.rodar("Retorno instantâneo", GS.iniciarRetorno, GS.painelRetorno)
 
 -- Modo leve removido das configuracoes.
 
