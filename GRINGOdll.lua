@@ -14329,8 +14329,11 @@ GS.rodar("Câmera longe",GS.iniciarCameraLonge,GS.painelPersonagem)
 --      do rastro (automatico, sem precisar marcar nada).
 --   3. Empurrao detectado (velocidade ou giro fora do normal, ragdoll,
 --      impulso pra cima sem pular, ou forca de golpe colocada no seu
---      boneco): trava o ponto de ANTES e marca quem te bateu — o player
---      mais perto, priorizando o lado de onde o golpe veio.
+--      boneco): trava o ponto de ANTES e marca quem te bateu. A escolha
+--      e feita no primeiro instante do golpe e nao muda durante o voo:
+--        a) etiqueta do proprio jogo no seu boneco (creator, LastHit...)
+--        b) quem tocou animacao de ataque/habilidade na hora (ate longe)
+--        c) quem estava perto, olhando pra voce e do lado do golpe
 --   4. Tecla: vai pra tras de quem te bateu ("Ir até quem me bateu")
 --      ou volta pro ponto de antes. Move o boneco inteiro, mesmo
 --      girando ou em ragdoll, sem renascer.
@@ -14362,8 +14365,14 @@ GS.iniciarRetorno = function()
         memoriaWalkSpeed  = 0.6,   -- s que o WalkSpeed mais alto recente vale no limite
         destravarApos     = 10,    -- s andando normal pra liberar o ponto travado
         -- quem bateu
-        raioAtacante      = 35,    -- studs ao redor de onde voce estava
+        raioAtacante      = 35,    -- studs ao redor de onde voce estava (sem animacao)
+        raioHabilidade    = 150,   -- studs pra quem tocou animacao de ataque na hora
+        acaoAntes         = 0.8,   -- s antes do golpe em que a animacao conta
+        acaoDepois        = 0.3,   -- s depois do golpe em que a animacao conta
         pesoDirecao       = 12,    -- bonus pra quem esta do lado de onde veio o golpe
+        pesoMira          = 8,     -- bonus pra quem estava olhando pra voce
+        janelaGolpe       = 1.5,   -- s em que novos sinais sao o MESMO golpe (marca travada)
+        validadeEtiqueta  = 1.5,   -- s que uma etiqueta do jogo vale como prova
         duracaoMarca      = 12,    -- s que a marca dura sem novo golpe
         distanciaAtras    = 3.5,   -- studs atras de quem bateu ao teleportar
         -- volta
@@ -14392,6 +14401,15 @@ GS.iniciarRetorno = function()
         [Enum.HumanoidStateType.Physics]     = true,
     }
     local ESTADOS_BLOQUEADOS = { Enum.HumanoidStateType.Ragdoll, Enum.HumanoidStateType.FallingDown }
+    -- Prioridades de animacao usadas em golpe/habilidade (andar e parado nao entram).
+    local PRIORIDADES_ATAQUE = {}
+    for _, nome in ipairs({ "Action", "Action2", "Action3", "Action4" }) do
+        local ok, item = pcall(function() return Enum.AnimationPriority[nome] end)
+        if ok and item then PRIORIDADES_ATAQUE[item] = true end
+    end
+    -- Nomes que jogos costumam usar pra guardar quem acertou alguem.
+    local NOMES_ETIQUETA = { "creator", "attacker", "killer", "lasthit", "hitby", "slapper",
+                             "slappedby", "damager", "damagedby", "tagger", "lastattacker" }
     local CLASSES_FORCA = { "BodyMover", "LinearVelocity", "AngularVelocity", "VectorForce",
                             "LineForce", "Torque", "AlignPosition", "AlignOrientation" }
 
@@ -14414,6 +14432,11 @@ GS.iniciarRetorno = function()
         estadosBloqueados = nil, -- Humanoid em que os estados de queda foram desligados
         nasceuEm = -math.huge,
         ultimaAmostra = -math.huge, ultimoPulo = -math.huge, ultimoUso = -math.huge,
+        posAntes = nil,        -- sua posicao no ultimo frame sem golpe
+        acoes = {},            -- [Player] = hora da ultima animacao de ataque
+        etiqueta = nil,        -- { player, hora } vinda do proprio jogo
+        marcaTravadaAte = 0,   -- fim da janela do golpe atual
+        vigiaPlayers = {},     -- [Player] = { base = {conns}, personagem = {conns} }
         proximaUI = 0, conns = {}, connsPersonagem = {},
     }
     GS.retornoSeguro = s   -- o atalho K/L consulta s.escolhendo
@@ -14522,28 +14545,127 @@ GS.iniciarRetorno = function()
         return r
     end
 
-    -- Player mais perto de onde voce estava; quem esta do lado de onde o
-    -- golpe veio (oposto a direcao do arremesso) ganha prioridade.
-    function C.acharAtacante(referencia, direcao)
+    -- Escolhe quem bateu. Quem tocou animacao de ataque na hora do golpe
+    -- tem prioridade total (vale ate longe, pra habilidade a distancia);
+    -- sem isso, vale quem estava perto. No empate: quem estava olhando pra
+    -- voce e do lado de onde o golpe veio.
+    function C.acharAtacante(referencia, direcao, inicio)
         local dir = direcao and horizontal(direcao)
         if dir and dir.Magnitude > 0.1 then dir = dir.Unit else dir = nil end
-        local melhor, melhorNota = nil, math.huge
+        local melhor = { [true] = { nota = math.huge }, [false] = { nota = math.huge } }
         for _, p in ipairs(Players:GetPlayers()) do
             local r = p ~= LocalPlayer and C.raizDe(p)
             if r then
                 local delta = referencia - r.Position
                 local dist = delta.Magnitude
-                if dist <= CFG.raioAtacante then
+                local acao = s.acoes[p]
+                local atacou = acao ~= nil and acao >= inicio - CFG.acaoAntes and acao <= inicio + CFG.acaoDepois
+                if dist <= CFG.raioAtacante or (atacou and dist <= CFG.raioHabilidade) then
                     local nota = dist
                     local plano = horizontal(delta)
-                    if dir and plano.Magnitude > 0.1 then
-                        nota = nota - CFG.pesoDirecao * plano.Unit:Dot(dir)
+                    if plano.Magnitude > 0.1 then
+                        local paraMim = plano.Unit
+                        local olhar = horizontal(r.CFrame.LookVector)
+                        if olhar.Magnitude > 0.1 then nota = nota - CFG.pesoMira * olhar.Unit:Dot(paraMim) end
+                        if dir then nota = nota - CFG.pesoDirecao * paraMim:Dot(dir) end
                     end
-                    if nota < melhorNota then melhor, melhorNota = p, nota end
+                    local grupo = melhor[atacou]
+                    if nota < grupo.nota then grupo.nota, grupo.player = nota, p end
                 end
             end
         end
-        return melhor
+        return melhor[true].player or melhor[false].player
+    end
+
+    -- ── sinais de quem atacou ─────────────────────────────────────
+    function C.jogadorDe(valor)
+        if typeof(valor) ~= "Instance" then return nil end
+        local p
+        if valor:IsA("Player") then
+            p = valor
+        else
+            p = Players:GetPlayerFromCharacter(valor)
+                or (valor.Parent and Players:GetPlayerFromCharacter(valor.Parent))
+        end
+        if p and p ~= LocalPlayer then return p end
+        return nil
+    end
+
+    function C.nomeDeEtiqueta(nome)
+        nome = string.lower(tostring(nome))
+        for _, padrao in ipairs(NOMES_ETIQUETA) do
+            if string.find(nome, padrao, 1, true) then return true end
+        end
+        return false
+    end
+
+    function C.anotarEtiqueta(player)
+        if player then s.etiqueta = { player = player, hora = os.clock() } end
+    end
+
+    function C.lerValorEtiqueta(obj)
+        if C.nomeDeEtiqueta(obj.Name) then C.anotarEtiqueta(C.jogadorDe(obj.Value)) end
+    end
+
+    function C.lerAtributoEtiqueta(obj, nome)
+        if not C.nomeDeEtiqueta(nome) then return end
+        local v = obj:GetAttribute(nome)
+        if typeof(v) == "Instance" then
+            C.anotarEtiqueta(C.jogadorDe(v))
+        elseif type(v) == "number" then
+            local p = Players:GetPlayerByUserId(v)
+            if p ~= LocalPlayer then C.anotarEtiqueta(p) end
+        elseif type(v) == "string" and v ~= "" then
+            for _, p in ipairs(Players:GetPlayers()) do
+                if p ~= LocalPlayer and (p.Name == v or p.DisplayName == v) then C.anotarEtiqueta(p) break end
+            end
+        end
+    end
+
+    function C.etiquetaRecente(agora)
+        local e = s.etiqueta
+        if e and agora - e.hora <= CFG.validadeEtiqueta and C.raizDe(e.player) then return e.player end
+        return nil
+    end
+
+    -- Animacao de ataque/habilidade dos outros players (o golpe da luva).
+    function C.ligarAnimador(player, char)
+        local reg = s.vigiaPlayers[player]
+        if not reg then return end
+        for _, conn in ipairs(reg.personagem) do conn:Disconnect() end
+        table.clear(reg.personagem)
+        if not char then return end
+        local function ligar(animador)
+            C.conectar(animador.AnimationPlayed, function(track)
+                local ok, prioridade = pcall(function() return track.Priority end)
+                if ok and PRIORIDADES_ATAQUE[prioridade] then s.acoes[player] = os.clock() end
+            end, reg.personagem)
+        end
+        for _, d in ipairs(char:GetDescendants()) do
+            if d:IsA("Animator") then ligar(d) end
+        end
+        C.conectar(char.DescendantAdded, function(d)
+            if d:IsA("Animator") then ligar(d) end
+        end, reg.personagem)
+    end
+
+    function C.vigiarPlayer(player)
+        if player == LocalPlayer or s.vigiaPlayers[player] then return end
+        local reg = { base = {}, personagem = {} }
+        s.vigiaPlayers[player] = reg
+        C.conectar(player.CharacterAdded, function(char) C.ligarAnimador(player, char) end, reg.base)
+        C.ligarAnimador(player, player.Character)
+    end
+
+    function C.esquecerPlayer(player)
+        local reg = s.vigiaPlayers[player]
+        if reg then
+            for _, conn in ipairs(reg.personagem) do conn:Disconnect() end
+            for _, conn in ipairs(reg.base) do conn:Disconnect() end
+        end
+        s.vigiaPlayers[player] = nil
+        s.acoes[player] = nil
+        if s.atacante == player then C.marcar(nil) end
     end
 
     function C.marcar(player)
@@ -14569,6 +14691,8 @@ GS.iniciarRetorno = function()
     function C.limparRastro()
         table.clear(s.historico)
         s.ancora = nil
+        s.marcaTravadaAte = 0
+        s.posAntes = nil
         s.suspeitaDesde = nil
         s.episodio = false
         s.segurar = nil
@@ -14596,13 +14720,23 @@ GS.iniciarRetorno = function()
         if #pontos > 0 then s.ancora = pontos end
     end
 
-    -- Um golpe foi percebido (pela velocidade ou por uma forca colocada no
-    -- boneco): trava o ponto de antes e marca quem bateu.
+    -- Um golpe foi percebido (pela velocidade, por uma forca colocada no
+    -- boneco ou por uma junta desligada): trava o ponto de antes e marca
+    -- quem bateu. Sinais que chegam depois, no mesmo golpe (voo, ragdoll,
+    -- forca atrasada), nao trocam a marca — so uma etiqueta do jogo troca.
     function C.registrarEmpurrao(inicio, direcao, root)
+        local agora = os.clock()
         s.tempoEstavel = 0
         if not s.ancora then C.travar(inicio) end
-        local referencia = (s.ancora and s.ancora[1].pos) or (root and root.Position)
-        local quem = referencia and C.acharAtacante(referencia, direcao)
+        local etiqueta = C.etiquetaRecente(agora)
+        local mesmoGolpe = agora <= s.marcaTravadaAte
+        s.marcaTravadaAte = agora + CFG.janelaGolpe
+        if mesmoGolpe and s.atacante then
+            if etiqueta and etiqueta ~= s.atacante then C.marcar(etiqueta) end
+            return
+        end
+        local referencia = s.posAntes or (s.ancora and s.ancora[1].pos) or (root and root.Position)
+        local quem = etiqueta or (referencia and C.acharAtacante(referencia, direcao, inicio))
         if quem then C.marcar(quem) end
     end
 
@@ -14629,6 +14763,7 @@ GS.iniciarRetorno = function()
         end
         s.suspeitaDesde = nil
         s.episodio = false
+        s.posAntes = root.Position
 
         if agora - s.ultimaAmostra < CFG.intervaloAmostra then return end
         local passo = math.min(agora - s.ultimaAmostra, CFG.intervaloAmostra * 2)
@@ -14774,8 +14909,22 @@ GS.iniciarRetorno = function()
         for _, d in ipairs(char:GetDescendants()) do
             if d:IsA("Motor6D") then vigiarJunta(d) end
         end
+        -- Etiqueta do jogo dizendo quem te acertou (ObjectValue ou atributo).
+        local function vigiarEtiquetas(obj)
+            C.conectar(obj.AttributeChanged, function(nome) C.lerAtributoEtiqueta(obj, nome) end, s.connsPersonagem)
+        end
+        local function vigiarValor(v)
+            C.lerValorEtiqueta(v)
+            C.conectar(v:GetPropertyChangedSignal("Value"), function() C.lerValorEtiqueta(v) end, s.connsPersonagem)
+        end
+        vigiarEtiquetas(char)
+        for _, d in ipairs(char:GetDescendants()) do
+            if d:IsA("Humanoid") then vigiarEtiquetas(d) end
+        end
         C.conectar(char.DescendantAdded, function(d)
             if s.morto then return end
+            if d:IsA("ObjectValue") then vigiarValor(d) return end
+            if d:IsA("Humanoid") then vigiarEtiquetas(d) return end
             if d:IsA("Motor6D") then vigiarJunta(d) return end
             if os.clock() - s.nasceuEm < CFG.carenciaSpawn then return end
             if not C.ehForca(d) or C.nossa(d) then return end
@@ -14859,6 +15008,8 @@ GS.iniciarRetorno = function()
             table.insert(s.historico, { cf = destino.cf, pos = destino.pos, apoio = destino.apoio, hora = agora })
         end
         s.ancora = nil
+        s.posAntes = destino.pos
+        s.marcaTravadaAte = 0
         s.suspeitaDesde = nil
         s.episodio = false
         s.tempoEstavel = 0
@@ -15018,6 +15169,7 @@ GS.iniciarRetorno = function()
         s.escolhendo = false
         C.limparRastro()
         C.liberarEstados()
+        for player in pairs(s.vigiaPlayers) do C.esquecerPlayer(player) end
         for _, conn in ipairs(s.connsPersonagem) do conn:Disconnect() end
         for _, conn in ipairs(s.conns) do conn:Disconnect() end
         table.clear(s.connsPersonagem)
@@ -15075,6 +15227,9 @@ GS.iniciarRetorno = function()
         s.pulando = true
     end)
     C.conectar(LocalPlayer.CharacterAdded, C.prepararPersonagem)
+    C.conectar(Players.PlayerAdded, C.vigiarPlayer)
+    C.conectar(Players.PlayerRemoving, C.esquecerPlayer)
+    for _, player in ipairs(Players:GetPlayers()) do C.vigiarPlayer(player) end
     C.conectar(RunService.Heartbeat, function()
         local ok, erro = pcall(C.passo)
         if not ok and os.clock() >= (s.proximoErro or 0) then
