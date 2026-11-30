@@ -15255,9 +15255,11 @@ GS.rodar("Retorno instantâneo", GS.iniciarRetorno, GS.painelRetorno)
 -- ═══════════════════════════════════════════════════════════════
 --   Quando o jogo abre a tela de se soltar (algema, agarrao, laco:
 --   "Liberte-se!", "Break free"...), o script le as teclas que ela
---   mostra (ex.: 1·A  2·D) e aperta sozinho, na ordem, varias vezes
---   por frame, ate a tela sumir. Nao mexe no jogo: so aperta as
---   teclas como voce apertaria, so que rapido demais pra perceber.
+--   mostra (ex.: 1·A  2·D) e aperta sozinho, na ordem, ate a tela
+--   sumir. Nao mexe no jogo: so aperta as teclas como voce apertaria.
+--   Cada jogo conta aperto de um jeito, entao o modo e automatico:
+--   le a % da barra, testa os jeitos de apertar e fica com o que enche
+--   mais rapido (e lembra dele pras proximas vezes).
 --   Enquanto aperta, os atalhos do painel ignoram essas teclas.
 -- ═══════════════════════════════════════════════════════════════
 GS.iniciarAutoLiberar = function()
@@ -15265,7 +15267,11 @@ GS.iniciarAutoLiberar = function()
     if not U or not GS.painelProtecao then error("Aba Proteção indisponivel") end
 
     local CFG = {
-        rodadasPorFrame  = 2,     -- vezes que a sequencia inteira e apertada por frame
+        testeModo        = 0.25,  -- s medindo cada jeito de apertar
+        semProgresso     = 0.12,  -- s com a barra parada pra desistir do modo na hora
+        taxaBoa          = 80,    -- %/s: acima disso fica com o modo sem testar outros
+        vigiaModo        = 0.5,   -- s com a barra parada no modo escolhido pra voltar a testar
+        rodizioSemPct    = 0.4,   -- s por modo quando a tela nao mostra %
         varreduraTotal   = 1.5,   -- s entre varreduras completas da tela do jogo
         relerTeclas      = 0.3,   -- s entre releituras das teclas pedidas
         subirNiveis      = 4,     -- pais acima do titulo onde procurar as teclas
@@ -15277,6 +15283,16 @@ GS.iniciarAutoLiberar = function()
         ["0"] = "Zero", ["1"] = "One", ["2"] = "Two", ["3"] = "Three", ["4"] = "Four",
         ["5"] = "Five", ["6"] = "Six", ["7"] = "Seven", ["8"] = "Eight", ["9"] = "Nine",
         SPACE = "Space", ["ESPAÇO"] = "Space", ESPACO = "Space", SHIFT = "LeftShift",
+    }
+    -- Jeitos de apertar. Rajada: varias por frame (jogo que conta todo
+    -- aperto). Os outros seguram a tecla ate o proximo aperto (jogo que so
+    -- enxerga tecla descida) com cada vez mais folga (jogo que ignora
+    -- aperto rapido demais).
+    local MODOS = {
+        { nome = "rajada",     rajada = 2 },
+        { nome = "alternado",  intervalo = 0 },
+        { nome = "pausado",    intervalo = 1 / 30 },
+        { nome = "cadenciado", intervalo = 0.07 },
     }
     local VK = { Space = 0x20, LeftShift = 0x10, Zero = 0x30, One = 0x31, Two = 0x32, Three = 0x33,
                  Four = 0x34, Five = 0x35, Six = 0x36, Seven = 0x37, Eight = 0x38, Nine = 0x39 }
@@ -15291,6 +15307,7 @@ GS.iniciarAutoLiberar = function()
         proximaVarredura = 0, proximaUI = 0,
         apertos = 0, soltas = 0, aviso = nil,
         liberadoAte = 0,       -- atalhos seguem travados um instante depois de soltar
+        melhorModo = nil,      -- modo que funcionou da ultima vez
         conns = {}, connsGui = {},
     }
     local L = { s = s, cfg = CFG }
@@ -15390,7 +15407,8 @@ GS.iniciarAutoLiberar = function()
             local teclas = L.teclasDe(o)
             if #teclas > 0 then
                 return { titulo = titulo, container = o, teclas = teclas,
-                         proximaLeitura = os.clock() + CFG.relerTeclas }
+                         proximaLeitura = os.clock() + CFG.relerTeclas,
+                         inicio = os.clock(), indice = 1, proximo = 0, taxas = {} }
             end
             o = o.Parent
         end
@@ -15443,22 +15461,106 @@ GS.iniciarAutoLiberar = function()
     end
 
     -- ── apertar ───────────────────────────────────────────────────
-    function L.apertar(kc)
+    function L.enviar(kc, descer)
         if VIM then
-            VIM:SendKeyEvent(true, kc, false, game)
-            VIM:SendKeyEvent(false, kc, false, game)
+            VIM:SendKeyEvent(descer, kc, false, game)
         else
             local vk = VK[kc.Name] or string.byte(kc.Name)
-            keypress(vk)
-            keyrelease(vk)
+            if descer then keypress(vk) else keyrelease(vk) end
         end
-        s.apertos = s.apertos + 1
+        if descer then s.apertos = s.apertos + 1 end
+    end
+
+    function L.soltarSegurada(tela)
+        if tela and tela.segurando then
+            local kc = tela.segurando
+            tela.segurando = nil
+            pcall(L.enviar, kc, false)
+        end
+    end
+
+    function L.apertarModo(tela, agora)
+        local modo = MODOS[tela.modo]
+        if modo.rajada then
+            for _ = 1, modo.rajada do
+                for _, kc in ipairs(tela.teclas) do
+                    L.enviar(kc, true)
+                    L.enviar(kc, false)
+                end
+            end
+            return
+        end
+        if agora < tela.proximo then return end
+        tela.proximo = agora + modo.intervalo
+        L.soltarSegurada(tela)
+        local kc = tela.teclas[(tela.indice - 1) % #tela.teclas + 1]
+        tela.indice = tela.indice + 1
+        L.enviar(kc, true)
+        tela.segurando = kc
+    end
+
+    function L.usarModo(tela, indice, agora, testar)
+        L.soltarSegurada(tela)
+        tela.modo = indice
+        tela.proximo = 0
+        tela.vigia = nil
+        tela.teste = testar and { inicio = agora, pct = L.progresso(tela) } or nil
+    end
+
+    -- Mede quanto a barra encheu com o modo atual e decide se fica com ele,
+    -- testa o proximo ou volta pro melhor que ja mediu.
+    function L.avaliarModo(tela, agora)
+        local teste = tela.teste
+        local pct = L.progresso(tela)
+        if not teste then
+            -- Modo ja escolhido: se a barra parar de encher, volta a testar.
+            if pct == nil then return end
+            local v = tela.vigia
+            if not v or pct > v.pct then
+                tela.vigia = { inicio = agora, pct = pct }
+            elseif agora - v.inicio >= CFG.vigiaModo then
+                table.clear(tela.taxas)
+                L.usarModo(tela, tela.modo % #MODOS + 1, agora, true)
+            end
+            return
+        end
+        if teste.pct == nil or pct == nil then
+            if agora - teste.inicio >= CFG.rodizioSemPct then
+                L.usarModo(tela, tela.modo % #MODOS + 1, agora, true)
+            end
+            return
+        end
+        -- cada modo aperta pelo menos 3 vezes antes de ser julgado
+        local minimo = math.max(CFG.semProgresso, (MODOS[tela.modo].intervalo or 0) * 3)
+        local decorrido = agora - teste.inicio
+        local parado = pct <= teste.pct and decorrido >= minimo
+        if decorrido < math.max(CFG.testeModo, minimo) and not parado then return end
+        local taxa = (pct - teste.pct) / decorrido
+        tela.taxas[tela.modo] = taxa
+        if taxa >= CFG.taxaBoa then
+            tela.teste = nil
+            return
+        end
+        for i = 1, #MODOS do
+            if tela.taxas[i] == nil then
+                L.usarModo(tela, i, agora, true)
+                return
+            end
+        end
+        local melhor = tela.modo
+        for i, t in pairs(tela.taxas) do
+            if t > tela.taxas[melhor] then melhor = i end
+        end
+        L.usarModo(tela, melhor, agora, false)
     end
 
     function L.terminar(livre)
-        if s.tela and livre then
+        local tela = s.tela
+        L.soltarSegurada(tela)
+        if tela and livre then
             s.soltas = s.soltas + 1
-            L.avisar("Livre! (" .. s.apertos .. " apertos)")
+            s.melhorModo = tela.modo
+            L.avisar(string.format("Livre em %.1f s · modo %s", os.clock() - tela.inicio, MODOS[tela.modo].nome))
         end
         if s.tela then s.liberadoAte = os.clock() + 0.25 end
         s.tela = nil
@@ -15473,21 +15575,22 @@ GS.iniciarAutoLiberar = function()
             local tela = s.tela
             if not tela.titulo.Parent or not L.visivel(tela.titulo) or not L.ehGatilho(tela.titulo) then
                 L.terminar(true)
-            elseif not UserInputService:GetFocusedTextBox() then
+            elseif UserInputService:GetFocusedTextBox() then
+                -- digitando no chat: pausa e nao conta esse tempo na medicao
+                L.soltarSegurada(tela)
+                if tela.teste then tela.teste.inicio, tela.teste.pct = agora, L.progresso(tela) end
+            else
                 if agora >= tela.proximaLeitura then
                     tela.proximaLeitura = agora + CFG.relerTeclas
                     local novas = L.teclasDe(tela.container)
                     if #novas > 0 then tela.teclas = novas end
                 end
-                for _ = 1, CFG.rodadasPorFrame do
-                    for _, kc in ipairs(tela.teclas) do
-                        local ok, erro = pcall(L.apertar, kc)
-                        if not ok then
-                            L.avisar("Não deu pra apertar: " .. tostring(erro))
-                            L.terminar(false)
-                            return
-                        end
-                    end
+                L.avaliarModo(tela, agora)
+                local ok, erro = pcall(L.apertarModo, tela, agora)
+                if not ok then
+                    L.avisar("Não deu pra apertar: " .. tostring(erro))
+                    L.terminar(false)
+                    return
                 end
             end
         else
@@ -15500,6 +15603,8 @@ GS.iniciarAutoLiberar = function()
             if tela then
                 s.tela = tela
                 s.apertos = 0
+                -- comeca pelo modo que funcionou da ultima vez, mas ainda mede
+                L.usarModo(tela, s.melhorModo or 1, agora, true)
             end
         end
         if agora >= s.proximaUI then
@@ -15521,6 +15626,7 @@ GS.iniciarAutoLiberar = function()
             for _, kc in ipairs(s.tela.teclas) do table.insert(nomes, kc.Name) end
             local pct = L.progresso(s.tela)
             return "Soltando · " .. table.concat(nomes, " ") .. (pct and (" · " .. pct .. "%") or "")
+                .. " · modo " .. MODOS[s.tela.modo].nome
         end
         if s.aviso and os.clock() < s.aviso.ate then return s.aviso.texto end
         s.aviso = nil
