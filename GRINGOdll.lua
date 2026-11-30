@@ -174,7 +174,7 @@ local teclaMenu, escutandoTecla
 
 do
 -- ═══════════════════════════════════════════════════════════════
---   VISUAL V2.2 — PRETO FOSCO + VERDE LIMAO + ICONES LUCIDE
+--   VISUAL V2.2 — PRETO FOSCO + VERMELHO + ICONES LUCIDE
 -- ═══════════════════════════════════════════════════════════════
 --   SO VISUAL: nenhuma funcao foi mexida. Os botoes que a logica usa
 --   continuam sendo os mesmos objetos (TextButton/TextBox/TextLabel)
@@ -189,32 +189,32 @@ do
 -- ═══════════════════════════════════════════════════════════════
 (function()
     local LP = game:GetService("Players").LocalPlayer
-    local BRANCO = Color3.fromRGB(170, 255, 0)
+    local BRANCO = Color3.fromRGB(230, 28, 45)
     local T = {
-        -- Tema discreto: preto fosco com verde limpo, sem brilho exagerado.
-        bg        = Color3.fromRGB(13, 16, 14),
-        header    = Color3.fromRGB(17, 22, 18),
-        side      = Color3.fromRGB(10, 14, 11),
-        card      = Color3.fromRGB(23, 29, 24),
-        cardHover = Color3.fromRGB(31, 43, 33),
-        ctrl      = Color3.fromRGB(18, 25, 19),
-        stroke    = Color3.fromRGB(42, 112, 59),
-        strokeHi  = Color3.fromRGB(76, 177, 96),
-        text      = Color3.fromRGB(232, 240, 233),
-        dim       = Color3.fromRGB(183, 197, 185),
-        mute      = Color3.fromRGB(133, 150, 137),
-        on        = Color3.fromRGB(35, 105, 53),
-        onText    = Color3.fromRGB(245, 255, 246),
-        off       = Color3.fromRGB(48, 58, 50),
-        knobOn    = Color3.fromRGB(240, 255, 242),
-        knobOff   = Color3.fromRGB(105, 122, 108),
-        perigo    = Color3.fromRGB(132, 43, 55),
-        perigoTxt = Color3.fromRGB(255, 237, 240),
-        roxoA     = Color3.fromRGB(28, 43, 31),
-        roxoB     = Color3.fromRGB(47, 88, 53),
-        vidro     = Color3.fromRGB(17, 25, 19),
-        bordaFunda= Color3.fromRGB(20, 54, 29),
-        bordaLuz  = Color3.fromRGB(65, 139, 77),
+        -- Tema: preto fosco com vermelho, sem brilho exagerado.
+        bg        = Color3.fromRGB(12, 9, 10),
+        header    = Color3.fromRGB(18, 11, 12),
+        side      = Color3.fromRGB(9, 6, 7),
+        card      = Color3.fromRGB(26, 15, 16),
+        cardHover = Color3.fromRGB(42, 20, 22),
+        ctrl      = Color3.fromRGB(20, 12, 13),
+        stroke    = Color3.fromRGB(125, 20, 30),
+        strokeHi  = Color3.fromRGB(220, 45, 58),
+        text      = Color3.fromRGB(242, 234, 235),
+        dim       = Color3.fromRGB(200, 182, 184),
+        mute      = Color3.fromRGB(150, 126, 129),
+        on        = Color3.fromRGB(170, 22, 34),
+        onText    = Color3.fromRGB(255, 244, 245),
+        off       = Color3.fromRGB(56, 42, 44),
+        knobOn    = Color3.fromRGB(255, 240, 241),
+        knobOff   = Color3.fromRGB(122, 102, 105),
+        perigo    = Color3.fromRGB(95, 10, 18),
+        perigoTxt = Color3.fromRGB(255, 222, 224),
+        roxoA     = Color3.fromRGB(20, 9, 10),
+        roxoB     = Color3.fromRGB(58, 12, 18),
+        vidro     = Color3.fromRGB(20, 12, 13),
+        bordaFunda= Color3.fromRGB(58, 8, 14),
+        bordaLuz  = Color3.fromRGB(200, 40, 52),
     }
     -- Superficies mais opacas e simples, com pouco efeito de vidro.
     local V = {
@@ -418,11 +418,11 @@ do
     end
     local function vidroRoxo(o, rot)
         -- UIGradient multiplica a cor de fundo: branco preserva a paleta exata.
-        o.BackgroundColor3 = BRANCO
+        o.BackgroundColor3 = Color3.new(1, 1, 1)
         local g = GS.novaInstancia("UIGradient", o)
         g.Color = ColorSequence.new{
             ColorSequenceKeypoint.new(0,T.roxoA),
-            ColorSequenceKeypoint.new(0.52,Color3.fromRGB(34, 65, 25)),
+            ColorSequenceKeypoint.new(0.52,Color3.fromRGB(36, 10, 13)),
             ColorSequenceKeypoint.new(1,T.roxoB),
         }
         g.Rotation = rot or 60
@@ -505,7 +505,7 @@ do
     MainFrame.ClipsDescendants = true
     vidroRoxo(MainFrame, 60)
     mkC(10, MainFrame)
-    -- V2.2: acabamento preto fosco com detalhes verde-lima.
+    -- V2.2: acabamento preto fosco com detalhes vermelhos.
     do
         local laminas = {}
         local function lamina(nome,dx,dy,margem,cor,transparencia)
@@ -525,7 +525,7 @@ do
         end
         -- Sombra deslocada, suave em camadas, abaixo das faces do vidro.
         for i=4,1,-1 do
-            lamina("SombraVidro"..i,3,7+i,i*2,Color3.fromRGB(5,18,7),0.94)
+            lamina("SombraVidro"..i,3,7+i,i*2,Color3.fromRGB(18,3,5),0.94)
         end
         for i=2,1,-1 do
             local f = lamina("EspessuraVidro"..i,i*3,i*4,0,T.bordaFunda,0.80)
@@ -585,7 +585,7 @@ do
         interior.BorderSizePixel = 0
         interior.ZIndex = 0
         mkC(8,interior)
-        local contorno = mkS(1,Color3.fromRGB(115,190,45),interior,0.25)
+        local contorno = mkS(1,Color3.fromRGB(190,35,48),interior,0.25)
         local luzBorda = GS.novaInstancia("UIGradient",contorno)
         luzBorda.Rotation = 55
         luzBorda.Transparency = NumberSequence.new{
@@ -598,7 +598,7 @@ do
         local reflexo = GS.novaInstancia("Frame",MainFrame)
         reflexo.Name = "ReflexoVidro"
         reflexo.Size = UDim2.fromScale(1,1)
-        reflexo.BackgroundColor3 = Color3.fromRGB(35,65,18)
+        reflexo.BackgroundColor3 = Color3.fromRGB(70,14,20)
         reflexo.BackgroundTransparency = 0.94
         reflexo.BorderSizePixel = 0
         reflexo.ZIndex = 0
@@ -685,7 +685,7 @@ do
             t.Size = UDim2.fromOffset(0, 84); t.AutomaticSize = Enum.AutomaticSize.X
             t.Position = UDim2.fromOffset(0, 40); t.ZIndex = 203
             local g = GS.novaInstancia("UIGradient", t); g.Rotation = 90
-            g.Color = ColorSequence.new(Color3.fromRGB(170, 255, 0), Color3.fromRGB(70, 125, 25))
+            g.Color = ColorSequence.new(Color3.fromRGB(255, 45, 60), Color3.fromRGB(130, 12, 24))
             local st = GS.novaInstancia("UIStroke", t); st.Color = T.on; st.Thickness = 2; st.Transparency = 1
             letras[i] = { t = t, st = st }
         end
@@ -711,7 +711,7 @@ do
         msg.AnchorPoint = Vector2.new(0.5, 0); msg.Position = UDim2.new(0.5, 0, 0.5, 64)
         msg.Size = UDim2.fromOffset(420, 22); msg.BackgroundTransparency = 1
         msg.Font = Enum.Font.GothamMedium; msg.TextSize = 15; msg.Text = ""
-        msg.TextColor3 = Color3.fromRGB(170, 255, 0); msg.ZIndex = 202
+        msg.TextColor3 = Color3.fromRGB(230, 28, 45); msg.ZIndex = 202
         local pct = GS.novaInstancia("TextLabel", fundo)
         pct.AnchorPoint = Vector2.new(0.5, 0); pct.Position = UDim2.new(0.5, 0, 0.5, 112)
         pct.Size = UDim2.fromOffset(120, 18); pct.BackgroundTransparency = 1
@@ -882,7 +882,7 @@ do
                                               NumberSequenceKeypoint.new(0.85, 0), NumberSequenceKeypoint.new(1, 1) }
         local faisca = GS.novaInstancia("Frame", fio)
         faisca.AnchorPoint = Vector2.new(0.5, 0.5); faisca.Position = UDim2.new(0, 0, 0.5, 0)
-        faisca.Size = UDim2.fromOffset(70, 3); faisca.BackgroundColor3 = Color3.fromRGB(170, 255, 0)
+        faisca.Size = UDim2.fromOffset(70, 3); faisca.BackgroundColor3 = Color3.fromRGB(230, 28, 45)
         faisca.BorderSizePixel = 0; redondo(faisca)
         local sg = GS.novaInstancia("UIGradient", faisca)
         sg.Transparency = NumberSequence.new{ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) }
@@ -978,7 +978,7 @@ do
         row.BorderSizePixel=0; row.LayoutOrder=ord; mkC(12,row)
         local st=mkS(1,T.stroke,row,V.borda)
         local face=GS.novaInstancia("UIGradient",row)
-        face.Color=ColorSequence.new(BRANCO,Color3.fromRGB(42, 75, 28))
+        face.Color=ColorSequence.new(Color3.new(1, 1, 1),Color3.fromRGB(110, 30, 35))
         face.Rotation=70
         return row, st
     end
@@ -1160,7 +1160,7 @@ do
         row.BorderSizePixel=0; row.LayoutOrder=ord; mkC(12,row)
         local st=mkS(1,T.stroke,row,V.borda)
         local face=GS.novaInstancia("UIGradient",row)
-        face.Color=ColorSequence.new(BRANCO,Color3.fromRGB(42, 75, 28))
+        face.Color=ColorSequence.new(Color3.new(1, 1, 1),Color3.fromRGB(110, 30, 35))
         face.Rotation=70
         local bolha, ic = bolhaIcone(row, nomeIcone(ico), 36, UDim2.fromOffset(12,12))
         local lbl=GS.novaInstancia("TextLabel",row); lbl.Size=UDim2.new(1,-28,0,20); lbl.Position=UDim2.new(0,14,1,-34)
@@ -3350,7 +3350,7 @@ local function _limparAntiQueda()
         local seat = obterSeatPart()
         if seat then seat.AssemblyAngularVelocity = Vector3.zero end
     end)
-    BikeAntiQuedaButton.BackgroundColor3 = Color3.fromRGB(20, 25, 22)
+    BikeAntiQuedaButton.BackgroundColor3 = Color3.fromRGB(26, 15, 16)
     BikeAntiQuedaButton.TextColor3 = Color3.fromRGB(236, 236, 240)
 end
 
@@ -6086,7 +6086,7 @@ GS.iniciarFarma = function()
         gui.Parent = R.gui
         local label = GS.novaInstancia("TextLabel")
         label.Size = UDim2.fromScale(1,1)
-        label.BackgroundColor3 = Color3.fromRGB(4,24,18)
+        label.BackgroundColor3 = Color3.fromRGB(24,5,8)
         label.BackgroundTransparency = 0.18
         label.TextColor3 = U.T.strokeHi
         label.Font = Enum.Font.GothamBold
