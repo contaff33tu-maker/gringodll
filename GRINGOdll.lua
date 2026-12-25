@@ -1,4 +1,4 @@
--- GRINGOdll V2.1 · Feito pelo @henrique_system
+-- GRINGOdll V2.3 · Feito pelo @henrique_system
 -- Encerra a execucao anterior quando ela ja possui o registro de recursos.
 do
     local ok,ambiente=pcall(function() return type(getgenv)=="function" and getgenv() or _G end)
@@ -155,7 +155,7 @@ function GS.finalizarRecursos()
     print("[DEBUG-BOT]: Encerrar tudo: tarefas, eventos e objetos locais removidos")
 end
 
-GS.versao = "V2.2"
+GS.versao = "V2.3"
 GS.credito = "Feito pelo @henrique_system"
 -- Onde as janelas ficam: gethui() quando o executor tem (mais estavel que
 -- CoreGui em varios PCs/Windows), senao CoreGui.
@@ -189,41 +189,39 @@ do
 -- ═══════════════════════════════════════════════════════════════
 (function()
     local LP = game:GetService("Players").LocalPlayer
-    local BRANCO = Color3.fromRGB(230, 28, 45)
+    -- Tema RabbitsPro: charcoal escuro + acento roxo, cards foscos.
+    local ACCENT = Color3.fromRGB(190, 70, 255)
+    local BRANCO = Color3.new(1, 1, 1)
     local T = {
-        -- Tema: preto fosco com vermelho, sem brilho exagerado.
-        bg        = Color3.fromRGB(12, 9, 10),
-        header    = Color3.fromRGB(18, 11, 12),
-        side      = Color3.fromRGB(9, 6, 7),
-        card      = Color3.fromRGB(26, 15, 16),
-        cardHover = Color3.fromRGB(42, 20, 22),
-        ctrl      = Color3.fromRGB(20, 12, 13),
-        stroke    = Color3.fromRGB(125, 20, 30),
-        strokeHi  = Color3.fromRGB(220, 45, 58),
-        text      = Color3.fromRGB(242, 234, 235),
-        dim       = Color3.fromRGB(200, 182, 184),
-        mute      = Color3.fromRGB(150, 126, 129),
-        on        = Color3.fromRGB(170, 22, 34),
-        onText    = Color3.fromRGB(255, 244, 245),
-        off       = Color3.fromRGB(56, 42, 44),
-        knobOn    = Color3.fromRGB(255, 240, 241),
-        knobOff   = Color3.fromRGB(122, 102, 105),
-        perigo    = Color3.fromRGB(95, 10, 18),
-        perigoTxt = Color3.fromRGB(255, 222, 224),
-        roxoA     = Color3.fromRGB(20, 9, 10),
-        roxoB     = Color3.fromRGB(58, 12, 18),
-        vidro     = Color3.fromRGB(20, 12, 13),
-        bordaFunda= Color3.fromRGB(58, 8, 14),
-        bordaLuz  = Color3.fromRGB(200, 40, 52),
+        bg        = Color3.fromRGB(14, 14, 17),
+        header    = Color3.fromRGB(22, 22, 24),
+        side      = Color3.fromRGB(22, 22, 24),
+        card      = Color3.fromRGB(32, 32, 35),
+        cardHover = Color3.fromRGB(40, 40, 44),
+        ctrl      = Color3.fromRGB(45, 45, 49),
+        stroke    = Color3.fromRGB(112, 112, 128),
+        strokeHi  = Color3.fromRGB(205, 150, 255),
+        text      = Color3.fromRGB(235, 235, 240),
+        dim       = Color3.fromRGB(198, 198, 208),
+        mute      = Color3.fromRGB(140, 140, 150),
+        on        = ACCENT,
+        onText    = Color3.new(1, 1, 1),
+        off       = Color3.fromRGB(58, 58, 63),
+        knobOn    = Color3.new(1, 1, 1),
+        knobOff   = Color3.fromRGB(142, 142, 150),
+        perigo    = Color3.fromRGB(90, 12, 20),
+        perigoTxt = Color3.fromRGB(255, 220, 224),
+        vidro     = Color3.fromRGB(32, 32, 35),
+        bordaFunda= Color3.fromRGB(8, 7, 12),
+        bordaLuz  = Color3.fromRGB(215, 175, 255),
     }
-    -- Superficies mais opacas e simples, com pouco efeito de vidro.
     local V = {
-        janela = 0.04,
+        janela = 0.10,
         campo  = 0.08,
         linha  = 0.10,
         grupo  = 0.08,
-        borda  = 0.24,
-        card   = 0.04,
+        borda  = 0.30,
+        card   = 0.05,
     }
 
     -- ── Icones Lucide (48px, spritesheet publico no Roblox) ──
@@ -418,14 +416,15 @@ do
     end
     local function vidroRoxo(o, rot)
         -- UIGradient multiplica a cor de fundo: branco preserva a paleta exata.
+        -- Degradê charcoal do RabbitsPro (claro em cima -> escuro embaixo).
         o.BackgroundColor3 = Color3.new(1, 1, 1)
         local g = GS.novaInstancia("UIGradient", o)
         g.Color = ColorSequence.new{
-            ColorSequenceKeypoint.new(0,T.roxoA),
-            ColorSequenceKeypoint.new(0.52,Color3.fromRGB(36, 10, 13)),
-            ColorSequenceKeypoint.new(1,T.roxoB),
+            ColorSequenceKeypoint.new(0,Color3.fromRGB(44, 42, 50)),
+            ColorSequenceKeypoint.new(0.45,Color3.fromRGB(24, 23, 28)),
+            ColorSequenceKeypoint.new(1,Color3.fromRGB(14, 14, 17)),
         }
-        g.Rotation = rot or 60
+        g.Rotation = rot or 35
         return g
     end
 
@@ -439,8 +438,8 @@ do
 
     -- ── Notificacoes (canto inferior direito) ──
     local ToastBox=GS.novaInstancia("Frame",ScreenGui)
-    ToastBox.AnchorPoint=Vector2.new(1,1); ToastBox.Position=UDim2.new(1,-18,1,-18)
-    ToastBox.Size=UDim2.new(0,280,0,320); ToastBox.BackgroundTransparency=1
+    ToastBox.AnchorPoint=Vector2.new(1,1); ToastBox.Position=UDim2.new(1,-20,1,-20)
+    ToastBox.Size=UDim2.new(0,292,0,380); ToastBox.BackgroundTransparency=1
     do
         local l=GS.novaInstancia("UIListLayout",ToastBox); l.VerticalAlignment=Enum.VerticalAlignment.Bottom
         l.HorizontalAlignment=Enum.HorizontalAlignment.Right; l.Padding=UDim.new(0,8); l.SortOrder=Enum.SortOrder.LayoutOrder
@@ -448,21 +447,44 @@ do
     local toastN=0
     GS.toast = function(msg, ligado)
         toastN=toastN+1
-        local holder=GS.novaInstancia("Frame",ToastBox); holder.Size=UDim2.new(0,268,0,46)
+        -- separa "ativado/desativado/..." do fim da mensagem pro subtitulo
+        local txt = semEmoji(tostring(msg))
+        local sub = ""
+        txt = txt:gsub("%s+[Dd][Ee][Ss][Aa][Tt][Ii][Vv][Aa][Dd][Oo]%s*$", function() sub="Desativado" return "" end)
+        txt = txt:gsub("%s+[Aa][Tt][Ii][Vv][Aa][Dd][Oo]%s*$", function() sub="Ativado" return "" end)
+        txt = txt:gsub("%s+[Dd][Ee][Ss][Ll][Ii][Gg][Aa][Dd][Oo]%s*$", function() sub="Desligado" return "" end)
+        txt = txt:gsub("%s+[Ll][Ii][Gg][Aa][Dd][Oo]%s*$", function() sub="Ligado" return "" end)
+        txt = txt:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+        local desligado = ligado == false or sub == "Desativado" or sub == "Desligado"
+        local corBarra = desligado and T.mute or T.on
+        local holder=GS.novaInstancia("Frame",ToastBox); holder.Size=UDim2.new(0,276,0,62)
         holder.BackgroundTransparency=1; holder.LayoutOrder=toastN
-        local card=GS.novaInstancia("Frame",holder); card.Size=UDim2.new(1,0,1,0); card.Position=UDim2.new(0,300,0,0)
-        card.BackgroundTransparency=0.1; card.BorderSizePixel=0; vidroRoxo(card, 0)
-        mkC(18,card); mkS(1,BRANCO,card,0.78)
-        local bolha=GS.novaInstancia("Frame",card); bolha.Size=UDim2.fromOffset(26,26); bolha.Position=UDim2.new(0,10,0.5,-13)
-        bolha.BackgroundColor3 = ligado==false and T.off or T.on; bolha.BorderSizePixel=0; redondo(bolha)
-        icone(bolha, ligado==false and "x" or "check", 14, BRANCO)
-        local l=GS.novaInstancia("TextLabel",card); l.Size=UDim2.new(1,-56,1,0); l.Position=UDim2.new(0,46,0,0)
-        l.BackgroundTransparency=1; l.Font=Enum.Font.GothamMedium; l.TextSize=12; l.TextColor3=T.text
-        l.TextXAlignment=Enum.TextXAlignment.Left; l.TextTruncate=Enum.TextTruncate.AtEnd
-        l.Text=semEmoji(tostring(msg))
+        local card=GS.novaInstancia("Frame",holder); card.Size=UDim2.new(1,0,1,0); card.Position=UDim2.new(0,320,0,0)
+        card.BackgroundColor3=Color3.fromRGB(24, 23, 28); card.BackgroundTransparency=0.08
+        card.BorderSizePixel=0; mkC(16,card); mkS(1,BRANCO,card,0.82)
+        -- barra de acento na esquerda + progresso embaixo (visual RabbitsPro)
+        local barra=GS.novaInstancia("Frame",card); barra.Size=UDim2.fromOffset(4,30)
+        barra.Position=UDim2.fromOffset(12,16); barra.BackgroundColor3=corBarra
+        barra.BorderSizePixel=0; mkC(2,barra)
+        local t1=GS.novaInstancia("TextLabel",card); t1.Size=UDim2.new(1,-34,0,20)
+        t1.Position=UDim2.fromOffset(26,10); t1.BackgroundTransparency=1
+        t1.Font=Enum.Font.GothamBold; t1.TextSize=13; t1.TextColor3=T.text
+        t1.TextXAlignment=Enum.TextXAlignment.Left; t1.TextTruncate=Enum.TextTruncate.AtEnd
+        t1.Text=txt
+        if sub ~= "" then
+            local t2=GS.novaInstancia("TextLabel",card); t2.Size=UDim2.new(1,-34,0,15)
+            t2.Position=UDim2.fromOffset(26,30); t2.BackgroundTransparency=1
+            t2.Font=Enum.Font.Gotham; t2.TextSize=11; t2.TextColor3=T.mute
+            t2.TextXAlignment=Enum.TextXAlignment.Left; t2.TextTruncate=Enum.TextTruncate.AtEnd
+            t2.Text=sub
+        end
+        local prog=GS.novaInstancia("Frame",card); prog.Size=UDim2.new(1,0,0,2)
+        prog.Position=UDim2.new(0,0,1,-2); prog.BackgroundColor3=corBarra
+        prog.BackgroundTransparency=0.25; prog.BorderSizePixel=0; prog.ZIndex=2
         tw(card,{Position=UDim2.new(0,0,0,0)},0.45,Enum.EasingStyle.Back)
-        GS.delay(2.4,function()
-            tw(card,{Position=UDim2.new(0,300,0,0)},0.35,Enum.EasingStyle.Quint,Enum.EasingDirection.In)
+        tw(prog,{Size=UDim2.new(0,0,0,2)},2.6,Enum.EasingStyle.Linear)
+        GS.delay(2.6,function()
+            tw(card,{Position=UDim2.new(0,320,0,0)},0.35,Enum.EasingStyle.Quint,Enum.EasingDirection.In)
             task.wait(0.4); holder:Destroy()
         end)
     end
@@ -498,14 +520,15 @@ do
     local TITULO_H = 44   -- barra do nome, versao e autoria
     local W, H = 860, 570 + TITULO_H
     local HEADER_H = 52
+    local CONTEUDO_X = 218  -- inicio do conteudo: sidebar 192 + margens
     MainFrame = GS.novaInstancia("Frame")
     MainFrame.Size = UDim2.fromOffset(W, H); MainFrame.Position = UDim2.new(0.5,-W/2,0.5,-H/2)
     MainFrame.BackgroundTransparency = V.janela; MainFrame.BorderSizePixel = 0
     MainFrame.Active = true; MainFrame.Parent = ScreenGui
     MainFrame.ClipsDescendants = true
-    vidroRoxo(MainFrame, 60)
-    mkC(10, MainFrame)
-    -- V2.2: acabamento preto fosco com detalhes vermelhos.
+    vidroRoxo(MainFrame)
+    mkC(24, MainFrame)
+    -- Visual RabbitsPro: charcoal fosco, cantos grandes, brilho de acento.
     do
         local laminas = {}
         local function lamina(nome,dx,dy,margem,cor,transparencia)
@@ -517,7 +540,7 @@ do
             f.ZIndex = 0
             f.Active = false
             f.Parent = ScreenGui
-            mkC(10+margem,f)
+            mkC(24+margem,f)
             local sc = GS.novaInstancia("UIScale",f)
             local item = {obj=f,dx=dx,dy=dy,margem=margem,scale=sc}
             table.insert(laminas,item)
@@ -525,7 +548,7 @@ do
         end
         -- Sombra deslocada, suave em camadas, abaixo das faces do vidro.
         for i=4,1,-1 do
-            lamina("SombraVidro"..i,3,7+i,i*2,Color3.fromRGB(18,3,5),0.94)
+            lamina("SombraVidro"..i,3,7+i,i*2,Color3.fromRGB(3,2,6),0.94)
         end
         for i=2,1,-1 do
             local f = lamina("EspessuraVidro"..i,i*3,i*4,0,T.bordaFunda,0.80)
@@ -565,16 +588,16 @@ do
         end)
         atualizarLaminas()
 
-        local borda = mkS(2,T.stroke,MainFrame,0.28)
+        local borda = mkS(1.3,BRANCO,MainFrame,0.55)
         borda.Name = "BordaVidroPolida"
         local bisel = GS.novaInstancia("UIGradient",borda)
         bisel.Rotation = 55
-        bisel.Color = ColorSequence.new{
-            ColorSequenceKeypoint.new(0,T.bordaLuz),
-            ColorSequenceKeypoint.new(0.18,T.stroke),
-            ColorSequenceKeypoint.new(0.50,T.bordaFunda),
-            ColorSequenceKeypoint.new(0.78,T.stroke),
-            ColorSequenceKeypoint.new(1,T.bordaLuz),
+        bisel.Transparency = NumberSequence.new{
+            NumberSequenceKeypoint.new(0,0.35),
+            NumberSequenceKeypoint.new(0.18,0.75),
+            NumberSequenceKeypoint.new(0.50,0.95),
+            NumberSequenceKeypoint.new(0.78,0.75),
+            NumberSequenceKeypoint.new(1,0.35),
         }
 
         local interior = GS.novaInstancia("Frame",MainFrame)
@@ -584,8 +607,8 @@ do
         interior.BackgroundTransparency = 1
         interior.BorderSizePixel = 0
         interior.ZIndex = 0
-        mkC(8,interior)
-        local contorno = mkS(1,Color3.fromRGB(190,35,48),interior,0.25)
+        mkC(18,interior)
+        local contorno = mkS(1,BRANCO,interior,0.88)
         local luzBorda = GS.novaInstancia("UIGradient",contorno)
         luzBorda.Rotation = 55
         luzBorda.Transparency = NumberSequence.new{
@@ -598,11 +621,11 @@ do
         local reflexo = GS.novaInstancia("Frame",MainFrame)
         reflexo.Name = "ReflexoVidro"
         reflexo.Size = UDim2.fromScale(1,1)
-        reflexo.BackgroundColor3 = Color3.fromRGB(70,14,20)
-        reflexo.BackgroundTransparency = 0.94
+        reflexo.BackgroundColor3 = Color3.new(1, 1, 1)
+        reflexo.BackgroundTransparency = 0.955
         reflexo.BorderSizePixel = 0
         reflexo.ZIndex = 0
-        mkC(14,reflexo)
+        mkC(20,reflexo)
         local faixa = GS.novaInstancia("UIGradient",reflexo)
         faixa.Rotation = 24
         faixa.Transparency = NumberSequence.new{
@@ -625,6 +648,39 @@ do
             {Offset=Vector2.new(0.20,0)})
         respirar:Play()
         table.insert(GS.animsInfinitas,respirar)
+
+        -- Manchas de luz na cor de destaque flutuando devagar (vidro "vivo")
+        local function glowBlob(tam, cor, forca, posScale)
+            local holder=GS.novaInstancia("Frame",MainFrame)
+            holder.AnchorPoint=Vector2.new(0.5,0.5); holder.BackgroundTransparency=1
+            holder.Position=posScale; holder.Size=UDim2.fromOffset(tam,tam); holder.ZIndex=0
+            local passos=6
+            for i=passos,1,-1 do
+                local f=GS.novaInstancia("Frame",holder)
+                f.AnchorPoint=Vector2.new(0.5,0.5); f.Position=UDim2.fromScale(0.5,0.5)
+                f.Size=UDim2.fromScale(i/passos,i/passos); f.BorderSizePixel=0
+                f.BackgroundColor3=cor; f.BackgroundTransparency=1-(forca/passos)
+                mkC(9999,f)
+            end
+            return holder
+        end
+        local blobs={}
+        for i,b in ipairs({{0.30,0.08,540,0.16},{0.94,0.90,470,0.12},{0.08,0.84,320,0.09}}) do
+            local h=glowBlob(b[3],T.on,b[4],UDim2.fromScale(b[1],b[2]))
+            blobs[i]={obj=h,base=h.Position}
+        end
+        GS.spawn(function()
+            while MainFrame.Parent do
+                for i,bl in ipairs(blobs) do
+                    local alvo=bl.base+UDim2.fromOffset(math.random(-70,70),math.random(-45,45))
+                    local twl=GS.criarTween(TweenService,bl.obj,
+                        TweenInfo.new(7+i,Enum.EasingStyle.Sine,Enum.EasingDirection.InOut),
+                        {Position=alvo})
+                    twl:Play()
+                    twl.Completed:Wait()
+                end
+            end
+        end)
     end
 
     -- escala: tela pequena (celular/notebook) → janela encolhe pra caber
@@ -685,7 +741,7 @@ do
             t.Size = UDim2.fromOffset(0, 84); t.AutomaticSize = Enum.AutomaticSize.X
             t.Position = UDim2.fromOffset(0, 40); t.ZIndex = 203
             local g = GS.novaInstancia("UIGradient", t); g.Rotation = 90
-            g.Color = ColorSequence.new(Color3.fromRGB(255, 45, 60), Color3.fromRGB(130, 12, 24))
+            g.Color = ColorSequence.new(ACCENT, T.strokeHi)
             local st = GS.novaInstancia("UIStroke", t); st.Color = T.on; st.Thickness = 2; st.Transparency = 1
             letras[i] = { t = t, st = st }
         end
@@ -711,7 +767,7 @@ do
         msg.AnchorPoint = Vector2.new(0.5, 0); msg.Position = UDim2.new(0.5, 0, 0.5, 64)
         msg.Size = UDim2.fromOffset(420, 22); msg.BackgroundTransparency = 1
         msg.Font = Enum.Font.GothamMedium; msg.TextSize = 15; msg.Text = ""
-        msg.TextColor3 = Color3.fromRGB(230, 28, 45); msg.ZIndex = 202
+        msg.TextColor3 = T.on; msg.ZIndex = 202
         local pct = GS.novaInstancia("TextLabel", fundo)
         pct.AnchorPoint = Vector2.new(0.5, 0); pct.Position = UDim2.new(0.5, 0, 0.5, 112)
         pct.Size = UDim2.fromOffset(120, 18); pct.BackgroundTransparency = 1
@@ -793,22 +849,34 @@ do
         abrirJanela()
     end)
 
-    -- ── Barra lateral (abas por icone) ──
+    -- ── Barra lateral larga (abas com icone + nome, estilo RabbitsPro) ──
     local Sidebar=GS.novaInstancia("Frame",MainFrame)
-    Sidebar.Position=UDim2.fromOffset(14,14); Sidebar.Size=UDim2.new(0,68,1,-28)
-    Sidebar.BackgroundColor3=T.vidro; Sidebar.BackgroundTransparency=V.campo; Sidebar.BorderSizePixel=0
-    mkC(12,Sidebar); mkS(1,T.stroke,Sidebar,V.borda)
-    -- v9.1.2: sem logo na lateral (o nome fica na barra de titulo)
-    -- lista de abas: do topo ate a engrenagem; se um dia tiver aba demais
+    Sidebar.Position=UDim2.fromOffset(14,14); Sidebar.Size=UDim2.new(0,192,1,-28)
+    Sidebar.BackgroundColor3=T.side; Sidebar.BackgroundTransparency=V.campo; Sidebar.BorderSizePixel=0
+    mkC(16,Sidebar); mkS(1,T.stroke,Sidebar,V.borda)
+    -- logo no topo da lateral
+    do
+        local marca=GS.novaInstancia("Frame",Sidebar)
+        marca.Size=UDim2.new(1,-20,0,46); marca.Position=UDim2.fromOffset(10,12)
+        marca.BackgroundTransparency=1
+        local bolha=GS.novaInstancia("Frame",marca); bolha.Size=UDim2.fromOffset(34,34)
+        bolha.Position=UDim2.new(0,0,0.5,-17); bolha.BackgroundColor3=T.on
+        bolha.BackgroundTransparency=0.82; bolha.BorderSizePixel=0; redondo(bolha)
+        icone(bolha,"rabbit",20,T.on)
+        local nm=GS.novaInstancia("TextLabel",marca); nm.Size=UDim2.new(1,-46,1,0); nm.Position=UDim2.fromOffset(44,0)
+        nm.BackgroundTransparency=1; nm.Font=Enum.Font.GothamBlack; nm.TextSize=16
+        nm.Text="GRINGOdll"; nm.TextColor3=T.text; nm.TextXAlignment=Enum.TextXAlignment.Left
+    end
+    -- lista de abas: do logo ate a engrenagem; se um dia tiver aba demais
     -- ela rola em vez de passar por cima da engrenagem
     local ListaAbas=GS.novaInstancia("ScrollingFrame",Sidebar)
-    ListaAbas.Position=UDim2.fromOffset(0,16); ListaAbas.Size=UDim2.new(1,0,1,-78)
+    ListaAbas.Position=UDim2.fromOffset(8,66); ListaAbas.Size=UDim2.new(1,-16,1,-84)
     ListaAbas.BackgroundTransparency=1; ListaAbas.BorderSizePixel=0
     ListaAbas.ScrollBarThickness=0; ListaAbas.ScrollingDirection=Enum.ScrollingDirection.Y
     ListaAbas.CanvasSize=UDim2.new(0,0,0,0); ListaAbas.AutomaticCanvasSize=Enum.AutomaticSize.Y
     do
         local l=GS.novaInstancia("UIListLayout",ListaAbas); l.SortOrder=Enum.SortOrder.LayoutOrder
-        l.Padding=UDim.new(0,3); l.HorizontalAlignment=Enum.HorizontalAlignment.Center
+        l.Padding=UDim.new(0,4); l.HorizontalAlignment=Enum.HorizontalAlignment.Left
     end
 
     -- Dica com o nome da aba (aparece no hover)
@@ -822,7 +890,7 @@ do
         GS.conectar(btn.MouseEnter,function()
             Dica.Text=txt
             local y = (btn.AbsolutePosition.Y - MainFrame.AbsolutePosition.Y) / math.max(abrirScale.Scale, 0.01)
-            Dica.Position=UDim2.fromOffset(80, y + 6)
+            Dica.Position=UDim2.fromOffset(210, y + 6)
             Dica.Visible=true
         end)
         GS.conectar(btn.MouseLeave,function() Dica.Visible=false end)
@@ -830,8 +898,8 @@ do
 
     -- ═══════════ TITULO: GRINGOdll, versao e autoria ═══════════
     local Titulo = GS.novaInstancia("Frame", MainFrame)
-    Titulo.Name = "Titulo"; Titulo.Position = UDim2.fromOffset(96, 14)
-    Titulo.Size = UDim2.new(1, -110, 0, TITULO_H); Titulo.BackgroundTransparency = 1; Titulo.Active = true
+    Titulo.Name = "Titulo"; Titulo.Position = UDim2.fromOffset(CONTEUDO_X, 14)
+    Titulo.Size = UDim2.new(1, -(CONTEUDO_X + 14), 0, TITULO_H); Titulo.BackgroundTransparency = 1; Titulo.Active = true
     do
         local l = GS.novaInstancia("UIListLayout", Titulo); l.FillDirection = Enum.FillDirection.Horizontal
         l.SortOrder = Enum.SortOrder.LayoutOrder; l.Padding = UDim.new(0, 10)
@@ -875,14 +943,14 @@ do
         pulso:Play(); table.insert(GS.animsInfinitas, pulso)
         -- linha de luz embaixo do titulo, com uma faisca indo e voltando
         local fio = GS.novaInstancia("Frame", MainFrame)
-        fio.Name = "FioTitulo"; fio.Position = UDim2.fromOffset(106, 14 + TITULO_H); fio.Size = UDim2.new(1, -128, 0, 1)
+        fio.Name = "FioTitulo"; fio.Position = UDim2.fromOffset(CONTEUDO_X + 10, 14 + TITULO_H); fio.Size = UDim2.new(1, -(CONTEUDO_X + 32), 0, 1)
         fio.BackgroundColor3 = BRANCO; fio.BackgroundTransparency = 0.82; fio.BorderSizePixel = 0
         local fg = GS.novaInstancia("UIGradient", fio)
         fg.Transparency = NumberSequence.new{ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.15, 0),
                                               NumberSequenceKeypoint.new(0.85, 0), NumberSequenceKeypoint.new(1, 1) }
         local faisca = GS.novaInstancia("Frame", fio)
         faisca.AnchorPoint = Vector2.new(0.5, 0.5); faisca.Position = UDim2.new(0, 0, 0.5, 0)
-        faisca.Size = UDim2.fromOffset(70, 3); faisca.BackgroundColor3 = Color3.fromRGB(230, 28, 45)
+        faisca.Size = UDim2.fromOffset(70, 3); faisca.BackgroundColor3 = T.on
         faisca.BorderSizePixel = 0; redondo(faisca)
         local sg = GS.novaInstancia("UIGradient", faisca)
         sg.Transparency = NumberSequence.new{ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 1) }
@@ -892,7 +960,7 @@ do
 
     -- ── Topo: subabas + minimizar/fechar + avatar ──
     local Header=GS.novaInstancia("Frame",MainFrame)
-    Header.Position=UDim2.fromOffset(96,14+TITULO_H); Header.Size=UDim2.new(1,-110,0,HEADER_H)
+    Header.Position=UDim2.fromOffset(CONTEUDO_X,14+TITULO_H); Header.Size=UDim2.new(1,-(CONTEUDO_X + 14),0,HEADER_H)
     Header.BackgroundTransparency=1; Header.Active=true
 
     -- Arrastar janela — SO pelo topo (evita conflito com sliders/botoes)
@@ -937,7 +1005,7 @@ do
 
     -- ── Area de conteudo ──
     local CA=GS.novaInstancia("ScrollingFrame",MainFrame)
-    CA.Position=UDim2.fromOffset(96,TITULO_H+HEADER_H+28); CA.Size=UDim2.new(1,-110,1,-(TITULO_H+HEADER_H+42))
+    CA.Position=UDim2.fromOffset(CONTEUDO_X,TITULO_H+HEADER_H+28); CA.Size=UDim2.new(1,-(CONTEUDO_X + 14),1,-(TITULO_H+HEADER_H+42))
     CA.BackgroundTransparency=1; CA.BorderSizePixel=0
     CA.ScrollBarThickness=3; CA.ScrollBarImageColor3=BRANCO; CA.ScrollBarImageTransparency=0.6
     CA.CanvasSize=UDim2.new(0,0,0,0); CA.AutomaticCanvasSize=Enum.AutomaticSize.Y
@@ -978,7 +1046,7 @@ do
         row.BorderSizePixel=0; row.LayoutOrder=ord; mkC(12,row)
         local st=mkS(1,T.stroke,row,V.borda)
         local face=GS.novaInstancia("UIGradient",row)
-        face.Color=ColorSequence.new(Color3.new(1, 1, 1),Color3.fromRGB(110, 30, 35))
+        face.Color=ColorSequence.new(Color3.new(1, 1, 1),Color3.fromRGB(150, 150, 160))
         face.Rotation=70
         return row, st
     end
@@ -1160,7 +1228,7 @@ do
         row.BorderSizePixel=0; row.LayoutOrder=ord; mkC(12,row)
         local st=mkS(1,T.stroke,row,V.borda)
         local face=GS.novaInstancia("UIGradient",row)
-        face.Color=ColorSequence.new(Color3.new(1, 1, 1),Color3.fromRGB(110, 30, 35))
+        face.Color=ColorSequence.new(Color3.new(1, 1, 1),Color3.fromRGB(150, 150, 160))
         face.Rotation=70
         local bolha, ic = bolhaIcone(row, nomeIcone(ico), 36, UDim2.fromOffset(12,12))
         local lbl=GS.novaInstancia("TextLabel",row); lbl.Size=UDim2.new(1,-28,0,20); lbl.Position=UDim2.new(0,14,1,-34)
@@ -1520,7 +1588,7 @@ do
         for i, b in ipairs(subBotoes) do
             local ativo = i == subAtual
             b.Font = ativo and Enum.Font.GothamBold or Enum.Font.GothamMedium
-            tw(b, {TextColor3 = ativo and T.text or T.mute}, 0.2)
+            tw(b, {TextColor3 = ativo and T.text or T.mute, BackgroundTransparency = ativo and 0.12 or 1}, 0.2)
             local ponto = b:FindFirstChild("Ponto")
             if ponto then tw(ponto, {BackgroundTransparency = ativo and 0 or 1}, 0.2) end
         end
@@ -1530,8 +1598,10 @@ do
         subBotoes = {}
         for j, s in ipairs(ABAS[ai].subs) do
             local b=GS.novaInstancia("TextButton",SubBar); b.AutomaticSize=Enum.AutomaticSize.X
-            b.Size=UDim2.new(0,0,0,32); b.BackgroundTransparency=1; b.AutoButtonColor=false
-            b.Font=Enum.Font.GothamMedium; b.TextSize=15; b.Text=s.nome; b.TextColor3=T.mute; b.LayoutOrder=j
+            b.Size=UDim2.new(0,0,0,32); b.BackgroundColor3=T.card; b.BackgroundTransparency=1; b.AutoButtonColor=false
+            b.Font=Enum.Font.GothamMedium; b.TextSize=14; b.Text=s.nome; b.TextColor3=T.mute; b.LayoutOrder=j
+            mkC(10,b)
+            do local pb=GS.novaInstancia("UIPadding",b); pb.PaddingLeft=UDim.new(0,14); pb.PaddingRight=UDim.new(0,14) end
             local ponto=GS.novaInstancia("Frame",b); ponto.Name="Ponto"; ponto.AnchorPoint=Vector2.new(0.5,0)
             ponto.Size=UDim2.fromOffset(16,3); ponto.Position=UDim2.new(0.5,0,1,1)
             ponto.BackgroundColor3=T.strokeHi; ponto.BackgroundTransparency=1; ponto.BorderSizePixel=0; redondo(ponto)
@@ -1550,9 +1620,10 @@ do
         for i, a in ipairs(ABAS) do
             local ativo = i == ai
             if a.botao then
-                tw(a.botao, {BackgroundTransparency = ativo and 0.8 or 1}, 0.2)
-                tw(a.traco, {Transparency = ativo and 0.55 or 1}, 0.2)
-                if a.icone then tw(a.icone, {ImageColor3 = ativo and T.text or T.mute}, 0.2) end
+                tw(a.botao, {BackgroundTransparency = ativo and 0.78 or 1}, 0.2)
+                tw(a.traco, {Transparency = ativo and 0.35 or 1}, 0.2)
+                if a.icone then tw(a.icone, {ImageColor3 = ativo and T.on or T.mute}, 0.2) end
+                if a.texto then tw(a.texto, {TextColor3 = ativo and T.text or T.dim}, 0.2) end
             end
             for j, s in ipairs(a.subs) do s.painel.Visible = ativo and j == si end
         end
@@ -1566,34 +1637,59 @@ do
 
     for i, a in ipairs(ABAS) do
         if not a.oculta then
+        -- botao largo: icone a esquerda + nome da aba (estilo RabbitsPro)
         local b=GS.novaInstancia("TextButton",ListaAbas)
-        b.Size=UDim2.fromOffset(32,32); b.BackgroundColor3=T.vidro; b.BackgroundTransparency=1
-        b.Text=""; b.AutoButtonColor=false; b.BorderSizePixel=0; b.LayoutOrder=math.floor((a.ordem or i)*10); redondo(b)
-        a.traco=mkS(1,BRANCO,b,1)
-        a.icone=icone(b,a.ico,17,T.mute)
+        b.Size=UDim2.new(1,0,0,44); b.BackgroundColor3=T.on; b.BackgroundTransparency=1
+        b.Text=""; b.AutoButtonColor=false; b.BorderSizePixel=0
+        b.LayoutOrder=math.floor((a.ordem or i)*10); mkC(12,b)
+        a.traco=mkS(1,T.on,b,1)
+        a.icone=icone(b,a.ico,20,T.mute)
+        a.icone.Position=UDim2.new(0,16,0.5,0); a.icone.AnchorPoint=Vector2.new(0,0.5)
+        a.texto=GS.novaInstancia("TextLabel",b)
+        a.texto.BackgroundTransparency=1; a.texto.Position=UDim2.new(0,48,0,0); a.texto.Size=UDim2.new(1,-56,1,0)
+        a.texto.Font=Enum.Font.GothamMedium; a.texto.TextSize=14; a.texto.Text=a.nome
+        a.texto.TextColor3=T.dim; a.texto.TextXAlignment=Enum.TextXAlignment.Left
+        a.texto.TextTruncate=Enum.TextTruncate.AtEnd
         a.botao=b
         GS.conectar(b.MouseEnter,function()
-            if abaAtual ~= i then tw(b,{BackgroundTransparency=0.9},0.15) if a.icone then tw(a.icone,{ImageColor3=T.dim},0.15) end end
+            if abaAtual ~= i then tw(b,{BackgroundTransparency=0.88},0.15)
+                if a.icone then tw(a.icone,{ImageColor3=T.dim},0.15) end
+                if a.texto then tw(a.texto,{TextColor3=T.text},0.15) end end
         end)
         GS.conectar(b.MouseLeave,function()
-            if abaAtual ~= i then tw(b,{BackgroundTransparency=1},0.2) if a.icone then tw(a.icone,{ImageColor3=T.mute},0.2) end end
+            if abaAtual ~= i then tw(b,{BackgroundTransparency=1},0.2)
+                if a.icone then tw(a.icone,{ImageColor3=T.mute},0.2) end
+                if a.texto then tw(a.texto,{TextColor3=T.dim},0.2) end end
         end)
         GS.conectar(b.MouseButton1Click,function() abrir(i) end)
         press(b); dica(b, a.nome)
         end
     end
 
-    -- Botao configuracoes (embaixo da barra lateral)
+    -- Botao configuracoes (embaixo da barra lateral, mesma linha das abas)
     local cfgBtn=GS.novaInstancia("TextButton",Sidebar)
-    cfgBtn.Size=UDim2.fromOffset(38,38); cfgBtn.Position=UDim2.new(0.5,-19,1,-50)
-    cfgBtn.BackgroundColor3=T.vidro; cfgBtn.BackgroundTransparency=0.88; cfgBtn.AutoButtonColor=false
-    cfgBtn.Text=""; cfgBtn.BorderSizePixel=0; redondo(cfgBtn); mkS(1,BRANCO,cfgBtn,V.borda)
+    cfgBtn.Size=UDim2.new(1,-16,0,44); cfgBtn.Position=UDim2.new(0,8,1,-54)
+    cfgBtn.BackgroundColor3=T.card; cfgBtn.BackgroundTransparency=0.9; cfgBtn.AutoButtonColor=false
+    cfgBtn.Text=""; cfgBtn.BorderSizePixel=0; mkC(12,cfgBtn); mkS(1,T.stroke,cfgBtn,V.borda)
     do
-        local ic=icone(cfgBtn,"settings",18,T.dim)
-        GS.conectar(cfgBtn.MouseEnter,function() if ic then tw(ic,{ImageColor3=BRANCO,Rotation=60},0.3) end end)
-        GS.conectar(cfgBtn.MouseLeave,function() if ic then tw(ic,{ImageColor3=T.dim,Rotation=0},0.3) end end)
+        local ic=icone(cfgBtn,"settings",20,T.mute)
+        ic.Position=UDim2.new(0,16,0.5,0); ic.AnchorPoint=Vector2.new(0,0.5)
+        local nm=GS.novaInstancia("TextLabel",cfgBtn)
+        nm.BackgroundTransparency=1; nm.Position=UDim2.new(0,48,0,0); nm.Size=UDim2.new(1,-56,1,0)
+        nm.Font=Enum.Font.GothamMedium; nm.TextSize=14; nm.Text="Configurações"
+        nm.TextColor3=T.dim; nm.TextXAlignment=Enum.TextXAlignment.Left
+        GS.conectar(cfgBtn.MouseEnter,function()
+            tw(cfgBtn,{BackgroundTransparency=0.75},0.15)
+            if ic then tw(ic,{ImageColor3=T.text,Rotation=60},0.3) end
+            tw(nm,{TextColor3=T.text},0.15)
+        end)
+        GS.conectar(cfgBtn.MouseLeave,function()
+            tw(cfgBtn,{BackgroundTransparency=0.9},0.2)
+            if ic then tw(ic,{ImageColor3=T.mute,Rotation=0},0.3) end
+            tw(nm,{TextColor3=T.dim},0.2)
+        end)
     end
-    hover(cfgBtn); press(cfgBtn); dica(cfgBtn, "Configurações")
+    press(cfgBtn); dica(cfgBtn, "Configurações")
 
     -- ═══════════════ CONTEUDO DAS ABAS ═══════════════
     -- ── JOGADOR › Movimento ──
